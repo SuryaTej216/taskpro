@@ -635,9 +635,56 @@ const TaskModal = {
       case 'title_changed':
       case 'desc_changed':
         return { icon: 'fa-solid fa-pen', cls: 'audit-marker-general' };
+      case 'type_changed':
+        return { icon: 'fa-solid fa-shapes', cls: 'audit-marker-sprint' };
+      case 'points_changed':
+        return { icon: 'fa-solid fa-chart-simple', cls: 'audit-marker-time' };
       default:
         return { icon: 'fa-solid fa-circle-dot', cls: 'audit-marker-general' };
     }
+  },
+
+  getAuditLabel(action) {
+    const labels = {
+      created: 'Created',
+      status_changed: 'Status',
+      completed: 'Completed',
+      priority_changed: 'Priority',
+      sprint_changed: 'Sprint',
+      time_logged: 'Time log',
+      comment_added: 'Comment',
+      comment_deleted: 'Comment',
+      checklist_added: 'Checklist',
+      due_changed: 'Due date',
+      start_changed: 'Start date',
+      title_changed: 'Title',
+      desc_changed: 'Description',
+      type_changed: 'Issue type',
+      points_changed: 'Estimate'
+    };
+    if (labels[action]) return labels[action];
+    const s = String(action || 'update').replace(/_/g, ' ');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  },
+
+  formatAuditAgo(ts) {
+    const t = new Date(ts).getTime();
+    if (!ts || isNaN(t)) return '';
+    const diff = Math.max(0, Date.now() - t);
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    if (days < 7) return `${days}d ago`;
+    return Utils.formatDate(ts);
+  },
+
+  formatAuditClock(ts) {
+    const d = new Date(ts);
+    if (!ts || isNaN(d.getTime())) return '--:--';
+    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
   },
 
   renderAuditDetailsHTML(a) {
@@ -648,10 +695,9 @@ const TaskModal = {
       const toStatus = statusMatch[2].toLowerCase();
       return `
         <div class="audit-details-wrap">
-          <span class="audit-details-text">Status changed from</span>
-          <span class="badge badge-status-${fromStatus}" style="font-size: 10px; padding: 2px 7px; text-transform: uppercase;">${fromStatus}</span>
-          <i class="fa-solid fa-arrow-right" style="font-size: 10px; color: var(--text-muted); margin: 0 2px;"></i>
-          <span class="badge badge-status-${toStatus}" style="font-size: 10px; padding: 2px 7px; text-transform: uppercase;">${toStatus}</span>
+          <span class="badge badge-status-${fromStatus} audit-diff-from">${fromStatus.replace(/_/g, ' ')}</span>
+          <i class="fa-solid fa-arrow-right-long audit-diff-arrow"></i>
+          <span class="badge badge-status-${toStatus} audit-diff-to">${toStatus.replace(/_/g, ' ')}</span>
         </div>
       `;
     }
@@ -661,10 +707,9 @@ const TaskModal = {
       const toP = prioMatch[2].toLowerCase();
       return `
         <div class="audit-details-wrap">
-          <span class="audit-details-text">Priority changed from</span>
-          <span class="badge priority-${fromP}" style="font-size: 11px; font-weight: 600; text-transform: capitalize;">${fromP}</span>
-          <i class="fa-solid fa-arrow-right" style="font-size: 10px; color: var(--text-muted); margin: 0 2px;"></i>
-          <span class="badge priority-${toP}" style="font-size: 11px; font-weight: 600; text-transform: capitalize;">${toP}</span>
+          <span class="badge priority-${fromP} audit-diff-from" style="text-transform: capitalize;">${fromP}</span>
+          <i class="fa-solid fa-arrow-right-long audit-diff-arrow"></i>
+          <span class="badge priority-${toP} audit-diff-to" style="text-transform: capitalize;">${toP}</span>
         </div>
       `;
     }
@@ -704,21 +749,81 @@ const TaskModal = {
 
   renderAuditItem(a) {
     const meta = this.getAuditMeta(a.action);
+    const fullTs = a.timestamp ? new Date(a.timestamp).toLocaleString() : '';
     return `
-      <div class="audit-entry">
-        <div class="audit-entry-marker ${meta.cls}">
-          <i class="${meta.icon}"></i>
+      <div class="audit-row">
+        <div class="audit-row-rail">
+          <span class="audit-row-node ${meta.cls}"><i class="${meta.icon}"></i></span>
         </div>
-        <div class="audit-entry-body">
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <div class="audit-row-content">
+          <div class="audit-row-main">
             ${this.renderAuditDetailsHTML(a)}
-            <span class="audit-entry-author"><i class="fa-solid fa-user-check" style="font-size: 9px; opacity: 0.6;"></i> Surya Tej</span>
           </div>
-          <span class="audit-entry-time" title="${a.timestamp ? new Date(a.timestamp).toLocaleString() : ''}">
-            <i class="fa-regular fa-clock" style="font-size: 10px; margin-right: 2px;"></i>
-            ${Utils.formatRelativeDate(a.timestamp)}
-          </span>
+          <div class="audit-row-meta">
+            <span class="audit-row-tag ${meta.cls}">${Utils.escapeHTML(this.getAuditLabel(a.action))}</span>
+            <span class="audit-row-author"><span class="audit-row-avatar">ST</span>Surya Tej</span>
+            <span class="audit-row-sep"></span>
+            <span class="audit-row-ago">${this.formatAuditAgo(a.timestamp)}</span>
+          </div>
         </div>
+        <time class="audit-row-time" title="${fullTs}">${this.formatAuditClock(a.timestamp)}</time>
+      </div>
+    `;
+  },
+
+  renderAuditCommentRow(c) {
+    return `
+      <div class="audit-row is-comment">
+        <div class="audit-row-rail">
+          <span class="audit-row-node audit-marker-comment"><i class="fa-regular fa-comment"></i></span>
+        </div>
+        <div class="audit-row-content">${this.renderCommentCard(c)}</div>
+      </div>
+    `;
+  },
+
+  /**
+   * Renders a day-grouped audit log. Items: [{ type: 'comment'|'activity', data, time }]
+   */
+  renderAuditTimeline(items) {
+    const sorted = [...items].sort((x, y) => y.time - x.time);
+    const groups = [];
+    sorted.forEach(item => {
+      const d = new Date(item.time || 0);
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      let g = groups[groups.length - 1];
+      if (!g || g.key !== key) {
+        g = { key, date: d, items: [] };
+        groups.push(g);
+      }
+      g.items.push(item);
+    });
+
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const dayLabel = (d) => {
+      const t = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      const diff = Math.round((today - t) / 86400000);
+      if (diff === 0) return 'Today';
+      if (diff === 1) return 'Yesterday';
+      return d.toLocaleDateString('en-US', { weekday: 'long' });
+    };
+
+    return `
+      <div class="audit-log">
+        ${groups.map(g => `
+          <section class="audit-day">
+            <header class="audit-day-header">
+              <span class="audit-day-label">${dayLabel(g.date)}</span>
+              <span class="audit-day-date">${Utils.formatDate(g.date)}</span>
+              <span class="audit-day-rule"></span>
+              <span class="audit-day-count">${g.items.length} ${g.items.length === 1 ? 'event' : 'events'}</span>
+            </header>
+            <div class="audit-day-entries">
+              ${g.items.map(item => item.type === 'comment' ? this.renderAuditCommentRow(item.data) : this.renderAuditItem(item.data)).join('')}
+            </div>
+          </section>
+        `).join('')}
       </div>
     `;
   },
@@ -742,6 +847,9 @@ const TaskModal = {
     const countAudits = document.querySelector('#tab-btn-activity .activity-tab-count');
     if (countAudits) countAudits.textContent = taskActivities.length;
 
+    const liveCount = document.getElementById('audit-live-count');
+    if (liveCount) liveCount.textContent = `${taskActivities.length} ${taskActivities.length === 1 ? 'event' : 'events'}`;
+
     // Update Panes
     const paneAll = document.getElementById('tab-content-all');
     if (paneAll) {
@@ -750,420 +858,412 @@ const TaskModal = {
           <i class="fa-solid fa-timeline" style="font-size: 22px; display: block; margin-bottom: 8px; opacity: 0.5;"></i>
           No activity recorded yet for this task.
         </div>
-      ` : `
-        <div class="audit-timeline">
-          ${combinedTimeline.map(item => item.type === 'comment' ? this.renderCommentCard(item.data) : this.renderAuditItem(item.data)).join('')}
-        </div>
-      `;
+      ` : this.renderAuditTimeline(combinedTimeline);
     }
 
     const paneComments = document.getElementById('tab-content-comments');
     if (paneComments) {
       paneComments.innerHTML = taskComments.length === 0 ? `
-        <div style="font-size: 13px; color: var(--text-muted); padding: 24px; text-align: center; background: var(--bg-surface-elevated); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
+        < div style = "font-size: 13px; color: var(--text-muted); padding: 24px; text-align: center; background: var(--bg-surface-elevated); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);" >
           <i class="fa-regular fa-comments" style="font-size: 22px; display: block; margin-bottom: 8px; opacity: 0.5;"></i>
-          No discussion comments yet. Use the box above to write the first note.
-        </div>
-      ` : `
-        <div style="display: flex; flex-direction: column; gap: 10px;">
-          ${taskComments.map(c => this.renderCommentCard(c)).join('')}
-        </div>
-      `;
+          No discussion comments yet.Use the box above to write the first note.
+        </div >
+  ` : `
+  < div style = "display: flex; flex-direction: column; gap: 10px;" >
+    ${ taskComments.map(c => this.renderCommentCard(c)).join('') }
+        </div >
+  `;
     }
 
     const paneActivity = document.getElementById('tab-content-activity');
     if (paneActivity) {
       paneActivity.innerHTML = taskActivities.length === 0 ? `
-        <div style="font-size: 13px; color: var(--text-muted); padding: 24px; text-align: center; background: var(--bg-surface-elevated); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
-          <i class="fa-solid fa-clock-rotate-left" style="font-size: 22px; display: block; margin-bottom: 8px; opacity: 0.5;"></i>
+  < div style = "font-size: 13px; color: var(--text-muted); padding: 24px; text-align: center; background: var(--bg-surface-elevated); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);" >
+    <i class="fa-solid fa-clock-rotate-left" style="font-size: 22px; display: block; margin-bottom: 8px; opacity: 0.5;"></i>
           No audit events recorded for this task yet.
-        </div>
-      ` : `
-        <div class="audit-timeline">
-          ${taskActivities.map(a => this.renderAuditItem(a)).join('')}
-        </div>
-      `;
+        </div >
+      ` : this.renderAuditTimeline(taskActivities.map(a => ({ type: 'activity', data: a, time: new Date(a.timestamp || 0).getTime() })));
     }
 
-    this.bindCommentActions(task);
+this.bindCommentActions(task);
   },
 
-  bindCommentActions(task) {
-    const drawer = document.getElementById('task-drawer');
-    if (!drawer) return;
+bindCommentActions(task) {
+  const drawer = document.getElementById('task-drawer');
+  if (!drawer) return;
 
-    drawer.querySelectorAll('.btn-copy-comment').forEach(btn => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const commId = btn.dataset.id;
-        const comm = AppState.comments.find(c => c.id === commId);
-        if (comm && comm.text) {
-          navigator.clipboard.writeText(comm.text).then(() => {
-            Toast.success('Comment copied to clipboard');
-          }).catch(() => {
-            Toast.info(comm.text);
-          });
-        }
-      };
-    });
-
-    drawer.querySelectorAll('.btn-del-comment').forEach(btn => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const commId = btn.dataset.id;
-        Modal.confirm('Delete Comment', 'Are you sure you want to delete this comment? This cannot be undone.', () => {
-          AppState.deleteComment(commId);
-          Toast.success('Comment deleted');
-          const updated = AppState.tasks.find(t => t.id === task.id);
-          this.updateActivitySection(updated);
+  drawer.querySelectorAll('.btn-copy-comment').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const commId = btn.dataset.id;
+      const comm = AppState.comments.find(c => c.id === commId);
+      if (comm && comm.text) {
+        navigator.clipboard.writeText(comm.text).then(() => {
+          Toast.success('Comment copied to clipboard');
+        }).catch(() => {
+          Toast.info(comm.text);
         });
-      };
-    });
-  },
-
-  syncTaskHeaderAndAttributes(task) {
-    if (!task) return;
-    // 1. Sync header status badge
-    const headerStatusBadge = document.querySelector('.fullpage-header-left .badge[class*="badge-status-"]');
-    if (headerStatusBadge) {
-      headerStatusBadge.className = `badge badge-status-${task.status}`;
-      headerStatusBadge.textContent = task.status;
-    }
-
-    // 2. Sync inspector status dropdown
-    const statusSelect = document.getElementById('detail-task-status');
-    if (statusSelect && statusSelect.value !== task.status) {
-      statusSelect.value = task.status;
-    }
-
-    // 3. Sync inspector priority dropdown
-    const prioritySelect = document.getElementById('detail-task-priority');
-    if (prioritySelect && prioritySelect.value !== task.priority) {
-      prioritySelect.value = task.priority;
-    }
-
-    // 4. Sync task title input if not currently focused
-    const titleInput = document.getElementById('detail-task-title');
-    if (titleInput && document.activeElement !== titleInput && titleInput.value !== task.title) {
-      titleInput.value = task.title;
-    }
-
-    // 5. Sync sprint status blocks & title sprint pills
-    const sprintBlocksEl = document.getElementById('detail-task-sprint-blocks');
-    if (sprintBlocksEl) {
-      sprintBlocksEl.innerHTML = this.renderTaskSprintBlocksHTML(task);
-    }
-    const titleSprintPillsEl = document.getElementById('detail-title-sprint-pills');
-    if (titleSprintPillsEl) {
-      titleSprintPillsEl.innerHTML = this.renderTitleSprintPillsHTML(task);
-    }
-  },
-
-  /**
-   * Computes the ordered Sprint Lifecycle Blocks for a task:
-   * - Failed sprints (red cross): completed sprints where the task was not completed, piled up once only per sprint
-   * - Active sprint (blue): current active/planned sprint when the task is not yet done
-   * - Completed sprint (green tick): sprint in which the task was completed (status === 'done')
-   */
-  getTaskSprintBlocks(task) {
-    if (!task) return [];
-    const sprints = AppState.sprints || [];
-    const sprintById = new Map(sprints.map(s => [s.id, s]));
-
-    // 1. Determine Completed Sprint (Green Tick) if task is done
-    let completedSprint = null;
-    if (task.status === 'done') {
-      if (task.completedInSprintId && sprintById.has(task.completedInSprintId)) {
-        completedSprint = sprintById.get(task.completedInSprintId);
-      } else if (task.sprintId && sprintById.has(task.sprintId)) {
-        completedSprint = sprintById.get(task.sprintId);
-      } else {
-        completedSprint = sprints.find(s =>
-          s.status === 'completed' &&
-          s.completionSnapshot &&
-          Array.isArray(s.completionSnapshot.completedTaskIds) &&
-          s.completionSnapshot.completedTaskIds.includes(task.id)
-        ) || null;
       }
-    }
+    };
+  });
 
-    // 2. Determine Active / Current Sprint (Blue) if task is not done
-    let activeSprint = null;
-    if (task.status !== 'done' && task.sprintId && sprintById.has(task.sprintId)) {
-      const candidate = sprintById.get(task.sprintId);
-      if (candidate.status !== 'completed') {
-        activeSprint = candidate;
-      }
-    }
-
-    // 3. Collect Failed Sprints (Red Cross) — deduplicated so each failed sprint piles up ONCE ONLY
-    const failedIdSet = new Set();
-
-    // 3a. Explicitly recorded failedSprintIds on the task
-    if (Array.isArray(task.failedSprintIds)) {
-      task.failedSprintIds.forEach(id => {
-        if (id && sprintById.has(id)) failedIdSet.add(id);
+  drawer.querySelectorAll('.btn-del-comment').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const commId = btn.dataset.id;
+      Modal.confirm('Delete Comment', 'Are you sure you want to delete this comment? This cannot be undone.', () => {
+        AppState.deleteComment(commId);
+        Toast.success('Comment deleted');
+        const updated = AppState.tasks.find(t => t.id === task.id);
+        this.updateActivitySection(updated);
       });
-    }
+    };
+  });
+},
 
-    // 3b. Completed sprints whose completionSnapshot lists this task as incomplete,
-    //     or where the task is still assigned to a completed sprint while not done
-    sprints.forEach(s => {
-      if (s.status !== 'completed') return;
-      const inIncompleteSnap = s.completionSnapshot &&
-        Array.isArray(s.completionSnapshot.incompleteTaskIds) &&
-        s.completionSnapshot.incompleteTaskIds.includes(task.id);
-      const stillAssignedIncomplete = task.sprintId === s.id && task.status !== 'done';
-      if (inIncompleteSnap || stillAssignedIncomplete) {
-        failedIdSet.add(s.id);
+syncTaskHeaderAndAttributes(task) {
+  if (!task) return;
+  // 1. Sync header status badge
+  const headerStatusBadge = document.querySelector('.fullpage-header-left .badge[class*="badge-status-"]');
+  if (headerStatusBadge) {
+    headerStatusBadge.className = `badge badge-status-${task.status}`;
+    headerStatusBadge.textContent = task.status;
+  }
+
+  // 2. Sync inspector status dropdown
+  const statusSelect = document.getElementById('detail-task-status');
+  if (statusSelect && statusSelect.value !== task.status) {
+    statusSelect.value = task.status;
+  }
+
+  // 3. Sync inspector priority dropdown
+  const prioritySelect = document.getElementById('detail-task-priority');
+  if (prioritySelect && prioritySelect.value !== task.priority) {
+    prioritySelect.value = task.priority;
+  }
+
+  // 4. Sync task title input if not currently focused
+  const titleInput = document.getElementById('detail-task-title');
+  if (titleInput && document.activeElement !== titleInput && titleInput.value !== task.title) {
+    titleInput.value = task.title;
+  }
+
+  // 5. Sync sprint status blocks & title sprint pills
+  const sprintBlocksEl = document.getElementById('detail-task-sprint-blocks');
+  if (sprintBlocksEl) {
+    sprintBlocksEl.innerHTML = this.renderTaskSprintBlocksHTML(task);
+  }
+  const titleSprintPillsEl = document.getElementById('detail-title-sprint-pills');
+  if (titleSprintPillsEl) {
+    titleSprintPillsEl.innerHTML = this.renderTitleSprintPillsHTML(task);
+  }
+},
+
+/**
+ * Computes the ordered Sprint Lifecycle Blocks for a task:
+ * - Failed sprints (red cross): completed sprints where the task was not completed, piled up once only per sprint
+ * - Active sprint (blue): current active/planned sprint when the task is not yet done
+ * - Completed sprint (green tick): sprint in which the task was completed (status === 'done')
+ */
+getTaskSprintBlocks(task) {
+  if (!task) return [];
+  const sprints = AppState.sprints || [];
+  const sprintById = new Map(sprints.map(s => [s.id, s]));
+
+  // 1. Determine Completed Sprint (Green Tick) if task is done
+  let completedSprint = null;
+  if (task.status === 'done') {
+    if (task.completedInSprintId && sprintById.has(task.completedInSprintId)) {
+      completedSprint = sprintById.get(task.completedInSprintId);
+    } else if (task.sprintId && sprintById.has(task.sprintId)) {
+      completedSprint = sprintById.get(task.sprintId);
+    } else {
+      completedSprint = sprints.find(s =>
+        s.status === 'completed' &&
+        s.completionSnapshot &&
+        Array.isArray(s.completionSnapshot.completedTaskIds) &&
+        s.completionSnapshot.completedTaskIds.includes(task.id)
+      ) || null;
+    }
+  }
+
+  // 2. Determine Active / Current Sprint (Blue) if task is not done
+  let activeSprint = null;
+  if (task.status !== 'done' && task.sprintId && sprintById.has(task.sprintId)) {
+    const candidate = sprintById.get(task.sprintId);
+    if (candidate.status !== 'completed') {
+      activeSprint = candidate;
+    }
+  }
+
+  // 3. Collect Failed Sprints (Red Cross) — deduplicated so each failed sprint piles up ONCE ONLY
+  const failedIdSet = new Set();
+
+  // 3a. Explicitly recorded failedSprintIds on the task
+  if (Array.isArray(task.failedSprintIds)) {
+    task.failedSprintIds.forEach(id => {
+      if (id && sprintById.has(id)) failedIdSet.add(id);
+    });
+  }
+
+  // 3b. Completed sprints whose completionSnapshot lists this task as incomplete,
+  //     or where the task is still assigned to a completed sprint while not done
+  sprints.forEach(s => {
+    if (s.status !== 'completed') return;
+    const inIncompleteSnap = s.completionSnapshot &&
+      Array.isArray(s.completionSnapshot.incompleteTaskIds) &&
+      s.completionSnapshot.incompleteTaskIds.includes(task.id);
+    const stillAssignedIncomplete = task.sprintId === s.id && task.status !== 'done';
+    if (inIncompleteSnap || stillAssignedIncomplete) {
+      failedIdSet.add(s.id);
+    }
+  });
+
+  // 3c. Audit activity logs where task was moved to a sprint that is now completed without task completion
+  const taskActs = (AppState.activity || []).filter(a => a.taskId === task.id && a.action === 'sprint_changed');
+  taskActs.forEach(a => {
+    const m = (a.details || '').match(/^Moved to (.+)$/i);
+    if (!m) return;
+    const sprintName = m[1].trim();
+    const matchedSprint = sprints.find(s => s.name === sprintName && s.status === 'completed');
+    if (matchedSprint) {
+      const wasCompletedInIt = completedSprint && completedSprint.id === matchedSprint.id;
+      const doneInIt = task.sprintId === matchedSprint.id && task.status === 'done';
+      if (!wasCompletedInIt && !doneInIt) {
+        failedIdSet.add(matchedSprint.id);
       }
-    });
-
-    // 3c. Audit activity logs where task was moved to a sprint that is now completed without task completion
-    const taskActs = (AppState.activity || []).filter(a => a.taskId === task.id && a.action === 'sprint_changed');
-    taskActs.forEach(a => {
-      const m = (a.details || '').match(/^Moved to (.+)$/i);
-      if (!m) return;
-      const sprintName = m[1].trim();
-      const matchedSprint = sprints.find(s => s.name === sprintName && s.status === 'completed');
-      if (matchedSprint) {
-        const wasCompletedInIt = completedSprint && completedSprint.id === matchedSprint.id;
-        const doneInIt = task.sprintId === matchedSprint.id && task.status === 'done';
-        if (!wasCompletedInIt && !doneInIt) {
-          failedIdSet.add(matchedSprint.id);
-        }
-      }
-    });
-
-    // Ensure the sprint where the task was completed or is currently active is never in the failed pile
-    if (completedSprint) failedIdSet.delete(completedSprint.id);
-    if (activeSprint) failedIdSet.delete(activeSprint.id);
-
-    const failedSprints = [...failedIdSet]
-      .map(id => sprintById.get(id))
-      .filter(Boolean)
-      .sort((a, b) => new Date(b.startDate || 0) - new Date(a.startDate || 0));
-
-    // Active or Completed (Success) on top, Failed sprints piled at the bottom
-    const blocks = [];
-    if (completedSprint) {
-      blocks.push({ sprint: completedSprint, state: 'completed' });
     }
-    if (activeSprint) {
-      blocks.push({ sprint: activeSprint, state: 'active' });
-    }
-    failedSprints.forEach(s => {
-      blocks.push({ sprint: s, state: 'failed' });
-    });
+  });
 
-    return blocks;
-  },
+  // Ensure the sprint where the task was completed or is currently active is never in the failed pile
+  if (completedSprint) failedIdSet.delete(completedSprint.id);
+  if (activeSprint) failedIdSet.delete(activeSprint.id);
 
-  renderTitleSprintPillsHTML(task) {
-    const blocks = this.getTaskSprintBlocks(task);
-    if (!blocks.length) return '';
-    return blocks.map(b => {
-      const s = b.sprint;
-      if (b.state === 'completed') {
-        return `
+  const failedSprints = [...failedIdSet]
+    .map(id => sprintById.get(id))
+    .filter(Boolean)
+    .sort((a, b) => new Date(b.startDate || 0) - new Date(a.startDate || 0));
+
+  // Active or Completed (Success) on top, Failed sprints piled at the bottom
+  const blocks = [];
+  if (completedSprint) {
+    blocks.push({ sprint: completedSprint, state: 'completed' });
+  }
+  if (activeSprint) {
+    blocks.push({ sprint: activeSprint, state: 'active' });
+  }
+  failedSprints.forEach(s => {
+    blocks.push({ sprint: s, state: 'failed' });
+  });
+
+  return blocks;
+},
+
+renderTitleSprintPillsHTML(task) {
+  const blocks = this.getTaskSprintBlocks(task);
+  if (!blocks.length) return '';
+  return blocks.map(b => {
+    const s = b.sprint;
+    if (b.state === 'completed') {
+      return `
           <span class="tsb-inline-pill is-completed" title="Completed in ${Utils.escapeHTML(s.name)}">
             <span class="tsb-inline-icon"><i class="fa-solid fa-check"></i></span>
             <span>${Utils.escapeHTML(s.name)}</span>
           </span>
         `;
-      }
-      if (b.state === 'active') {
-        return `
+    }
+    if (b.state === 'active') {
+      return `
           <span class="tsb-inline-pill is-active" title="Active in ${Utils.escapeHTML(s.name)}">
             <span class="tsb-inline-icon"><i class="fa-solid fa-bolt"></i></span>
             <span>${Utils.escapeHTML(s.name)}</span>
           </span>
         `;
-      }
-      return `
+    }
+    return `
         <span class="tsb-inline-pill is-failed" title="Not completed in ${Utils.escapeHTML(s.name)}">
           <span class="tsb-inline-icon"><i class="fa-solid fa-xmark"></i></span>
           <span>${Utils.escapeHTML(s.name)}</span>
         </span>
       `;
-    }).join('');
-  },
+  }).join('');
+},
 
-  renderTaskSprintBlocksHTML(task) {
-    const esc = Utils.escapeHTML;
-    const blocks = this.getTaskSprintBlocks(task);
+renderTaskSprintBlocksHTML(task) {
+  const esc = Utils.escapeHTML;
+  const blocks = this.getTaskSprintBlocks(task);
 
-    if (blocks.length === 0) {
-      return `
+  if (blocks.length === 0) {
+    return `
         <div class="task-sprint-empty-block">
           <i class="fa-solid fa-inbox"></i>
           <span>No Sprint (Backlog)</span>
         </div>
       `;
-    }
+  }
 
-    return `
+  return `
       <div class="task-sprint-blocks-stack">
         ${blocks.map(item => {
-          const s = item.sprint;
-          if (item.state === 'completed') {
-            return `
+    const s = item.sprint;
+    if (item.state === 'completed') {
+      return `
               <div class="task-sprint-block is-completed" title="Completed in ${esc(s.name)}">
                 <i class="fa-solid fa-check tsb-icon"></i>
                 <span class="tsb-sprint-name">${esc(s.name)}</span>
               </div>
             `;
-          }
+    }
 
-          if (item.state === 'active') {
-            return `
+    if (item.state === 'active') {
+      return `
               <div class="task-sprint-block is-active" title="Active in ${esc(s.name)}">
                 <span class="tsb-active-dot"></span>
                 <span class="tsb-sprint-name">${esc(s.name)}</span>
               </div>
             `;
-          }
+    }
 
-          return `
+    return `
             <div class="task-sprint-block is-failed" title="Not completed in ${esc(s.name)}">
               <i class="fa-solid fa-xmark tsb-icon"></i>
               <span class="tsb-sprint-name">${esc(s.name)}</span>
             </div>
           `;
-        }).join('')}
+  }).join('')}
       </div>
     `;
-  },
+},
 
-  closeDetail(updateUrl = true) {
-    if (typeof DropdownUI !== 'undefined') {
-      DropdownUI.close();
+closeDetail(updateUrl = true) {
+  if (typeof DropdownUI !== 'undefined') {
+    DropdownUI.close();
+  }
+  const overlay = document.getElementById('task-drawer-overlay');
+  if (overlay) overlay.classList.remove('active');
+  document.body.classList.remove('has-modal-open');
+  this.isOpen = false;
+  this.currentTaskId = null;
+  this._lastRenderedTaskId = null;
+  if (this.activeTimerInterval) {
+    clearInterval(this.activeTimerInterval);
+    this.activeTimerInterval = null;
+  }
+  if (this._keyNavHandler) {
+    window.removeEventListener('keydown', this._keyNavHandler);
+    this._keyNavHandler = null;
+  }
+
+  if (updateUrl && window.location.hash.startsWith('#/task')) {
+    const targetHash = (this.previousHash && !this.previousHash.startsWith('#/task'))
+      ? this.previousHash
+      : '#/tasks';
+    window.location.hash = targetHash;
+  }
+},
+
+/**
+ * Renders the complete Full-Page Task Detail UI
+ * @param {HTMLElement} drawer 
+ * @param {Object} task 
+ */
+renderDrawerContent(drawer, task) {
+  if (!drawer || !task) return;
+  const isSameTask = !!(this._lastRenderedTaskId === task.id && drawer.children && drawer.children.length > 0);
+  const overlay = document.getElementById('task-drawer-overlay');
+  const overlayScrollTop = isSameTask && overlay ? overlay.scrollTop : 0;
+  const drawerScrollSnapshot = isSameTask
+    ? (window.Router && typeof Router.captureScrollState === 'function'
+      ? Router.captureScrollState(drawer)
+      : {
+        bodyTop: (drawer.querySelector('.fullpage-task-body') || {}).scrollTop || 0,
+        bodyLeft: (drawer.querySelector('.fullpage-task-body') || {}).scrollLeft || 0,
+        drawerTop: drawer.scrollTop || 0
+      })
+    : null;
+
+  const project = AppState.projects.find(p => p.id === task.projectId) || { name: 'No Project', key: 'PRJ', color: '#0057d2' };
+  const taskComments = AppState.comments.filter(c => c.taskId === task.id);
+  const taskActivities = AppState.activity.filter(a => a.taskId === task.id);
+  const subtasks = AppState.tasks.filter(t => t.parentId === task.id);
+  const parentTask = task.parentId ? AppState.tasks.find(t => t.id === task.parentId) : null;
+
+  const isMerged = !!task.mergeChecklistAndSubtasks;
+  const activeActivityTab = this.activeActivityTab || 'all';
+
+  const combinedTimeline = [
+    ...taskComments.map(c => ({ type: 'comment', data: c, time: new Date(c.createdAt || 0).getTime() })),
+    ...taskActivities.map(a => ({ type: 'activity', data: a, time: new Date(a.timestamp || 0).getTime() }))
+  ].sort((x, y) => y.time - x.time);
+
+  const checklist = Array.isArray(task.checklist) ? task.checklist : [];
+  const totalChecklist = checklist.length;
+  const completedChecklist = checklist.filter(c => c.completed).length;
+  const chkPct = totalChecklist > 0 ? Math.round((completedChecklist / totalChecklist) * 100) : 0;
+
+  const totalSubtasks = subtasks.length;
+  const completedSubtasks = subtasks.filter(t => t.status === 'done').length;
+  const stPct = totalSubtasks > 0 ? Math.round((completedSubtasks / totalSubtasks) * 100) : 0;
+
+  const clubbedItems = AppState.getClubbedItems(task.id);
+  const totalMerged = clubbedItems.length;
+  const completedMerged = clubbedItems.filter(i => i.completed).length;
+  const mergedPct = totalMerged > 0 ? Math.round((completedMerged / totalMerged) * 100) : 0;
+
+  // Contextual tasks for Next / Prev navigation
+  const contextTasks = AppState.selectedProjectId
+    ? AppState.tasks.filter(t => t.projectId === AppState.selectedProjectId)
+    : AppState.tasks;
+  const taskIndex = contextTasks.findIndex(t => t.id === task.id);
+  const totalContextTasks = contextTasks.length;
+  const prevTask = taskIndex > 0 ? contextTasks[taskIndex - 1] : null;
+  const nextTask = taskIndex >= 0 && taskIndex < totalContextTasks - 1 ? contextTasks[taskIndex + 1] : null;
+
+  // Previous route label for Back button
+  const backRouteName = this.previousRoute || (AppState.currentView !== 'task' ? AppState.currentView : 'tasks');
+  const backLabel = backRouteName ? (backRouteName.charAt(0).toUpperCase() + backRouteName.slice(1)) : 'Tasks';
+
+  // Layout Mode preference
+  const layoutMode = localStorage.getItem('taskforge_task_layout_mode') || 'centered';
+
+  // Due date status badge
+  let dueStatusHTML = '';
+  if (task.dueDate) {
+    const due = new Date(task.dueDate);
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const dueMidnight = new Date(due);
+    dueMidnight.setHours(0, 0, 0, 0);
+    const diffDays = Math.round((dueMidnight - now) / (1000 * 60 * 60 * 24));
+    if (task.status === 'done') {
+      dueStatusHTML = `<span class="badge" style="background: rgba(54, 179, 126, 0.15); color: #107e3e;"><i class="fa-regular fa-calendar-check"></i> Completed (${Utils.formatDate(task.dueDate)})</span>`;
+    } else if (diffDays < 0) {
+      dueStatusHTML = `<span class="badge" style="background: rgba(248, 81, 73, 0.16); color: #bb0000; border: 1px solid rgba(248, 81, 73, 0.35); font-weight: 600;"><i class="fa-solid fa-triangle-exclamation"></i> Overdue by ${Math.abs(diffDays)}d (${Utils.formatDate(task.dueDate)})</span>`;
+    } else if (diffDays === 0) {
+      dueStatusHTML = `<span class="badge" style="background: rgba(210, 153, 34, 0.2); color: #E3B341; border: 1px solid rgba(210, 153, 34, 0.4); font-weight: 600;"><i class="fa-regular fa-clock"></i> Due Today</span>`;
+    } else if (diffDays === 1) {
+      dueStatusHTML = `<span class="badge" style="background: rgba(210, 153, 34, 0.15); color: #E3B341;"><i class="fa-regular fa-calendar"></i> Due Tomorrow</span>`;
+    } else if (diffDays <= 4) {
+      dueStatusHTML = `<span class="badge" style="background: rgba(0, 87, 210, 0.15); color: #0057d2;"><i class="fa-regular fa-calendar"></i> Due in ${diffDays} days</span>`;
+    } else {
+      dueStatusHTML = `<span class="badge" style="background: var(--bg-surface-elevated); color: var(--text-secondary);"><i class="fa-regular fa-calendar"></i> ${Utils.formatDate(task.dueDate)}</span>`;
     }
-    const overlay = document.getElementById('task-drawer-overlay');
-    if (overlay) overlay.classList.remove('active');
-    document.body.classList.remove('has-modal-open');
-    this.isOpen = false;
-    this.currentTaskId = null;
-    this._lastRenderedTaskId = null;
-    if (this.activeTimerInterval) {
-      clearInterval(this.activeTimerInterval);
-      this.activeTimerInterval = null;
-    }
-    if (this._keyNavHandler) {
-      window.removeEventListener('keydown', this._keyNavHandler);
-      this._keyNavHandler = null;
-    }
+  }
 
-    if (updateUrl && window.location.hash.startsWith('#/task')) {
-      const targetHash = (this.previousHash && !this.previousHash.startsWith('#/task')) 
-        ? this.previousHash 
-        : '#/tasks';
-      window.location.hash = targetHash;
-    }
-  },
+  // Type definition
+  const typeIcons = {
+    task: { icon: 'fa-square-check', color: '#0057d2', label: 'Task' },
+    story: { icon: 'fa-bookmark', color: '#6554C0', label: 'Story' },
+    bug: { icon: 'fa-circle-dot', color: '#bb0000', label: 'Bug' },
+    epic: { icon: 'fa-bolt', color: '#8777D9', label: 'Epic' },
+    improvement: { icon: 'fa-circle-arrow-up', color: '#107e3e', label: 'Improvement' },
+    subtask: { icon: 'fa-turn-up fa-rotate-90', color: '#0057d2', label: 'Subtask' }
+  };
+  const currentType = typeIcons[task.type] || typeIcons.task;
 
-  /**
-   * Renders the complete Full-Page Task Detail UI
-   * @param {HTMLElement} drawer 
-   * @param {Object} task 
-   */
-  renderDrawerContent(drawer, task) {
-    if (!drawer || !task) return;
-    const isSameTask = !!(this._lastRenderedTaskId === task.id && drawer.children && drawer.children.length > 0);
-    const overlay = document.getElementById('task-drawer-overlay');
-    const overlayScrollTop = isSameTask && overlay ? overlay.scrollTop : 0;
-    const drawerScrollSnapshot = isSameTask
-      ? (window.Router && typeof Router.captureScrollState === 'function'
-          ? Router.captureScrollState(drawer)
-          : {
-              bodyTop: (drawer.querySelector('.fullpage-task-body') || {}).scrollTop || 0,
-              bodyLeft: (drawer.querySelector('.fullpage-task-body') || {}).scrollLeft || 0,
-              drawerTop: drawer.scrollTop || 0
-            })
-      : null;
+  const labels = Array.isArray(task.labels) ? task.labels : [];
 
-    const project = AppState.projects.find(p => p.id === task.projectId) || { name: 'No Project', key: 'PRJ', color: '#0057d2' };
-    const taskComments = AppState.comments.filter(c => c.taskId === task.id);
-    const taskActivities = AppState.activity.filter(a => a.taskId === task.id);
-    const subtasks = AppState.tasks.filter(t => t.parentId === task.id);
-    const parentTask = task.parentId ? AppState.tasks.find(t => t.id === task.parentId) : null;
-
-    const isMerged = !!task.mergeChecklistAndSubtasks;
-    const activeActivityTab = this.activeActivityTab || 'all';
-
-    const combinedTimeline = [
-      ...taskComments.map(c => ({ type: 'comment', data: c, time: new Date(c.createdAt || 0).getTime() })),
-      ...taskActivities.map(a => ({ type: 'activity', data: a, time: new Date(a.timestamp || 0).getTime() }))
-    ].sort((x, y) => y.time - x.time);
-
-    const checklist = Array.isArray(task.checklist) ? task.checklist : [];
-    const totalChecklist = checklist.length;
-    const completedChecklist = checklist.filter(c => c.completed).length;
-    const chkPct = totalChecklist > 0 ? Math.round((completedChecklist / totalChecklist) * 100) : 0;
-
-    const totalSubtasks = subtasks.length;
-    const completedSubtasks = subtasks.filter(t => t.status === 'done').length;
-    const stPct = totalSubtasks > 0 ? Math.round((completedSubtasks / totalSubtasks) * 100) : 0;
-
-    const clubbedItems = AppState.getClubbedItems(task.id);
-    const totalMerged = clubbedItems.length;
-    const completedMerged = clubbedItems.filter(i => i.completed).length;
-    const mergedPct = totalMerged > 0 ? Math.round((completedMerged / totalMerged) * 100) : 0;
-
-    // Contextual tasks for Next / Prev navigation
-    const contextTasks = AppState.selectedProjectId 
-      ? AppState.tasks.filter(t => t.projectId === AppState.selectedProjectId)
-      : AppState.tasks;
-    const taskIndex = contextTasks.findIndex(t => t.id === task.id);
-    const totalContextTasks = contextTasks.length;
-    const prevTask = taskIndex > 0 ? contextTasks[taskIndex - 1] : null;
-    const nextTask = taskIndex >= 0 && taskIndex < totalContextTasks - 1 ? contextTasks[taskIndex + 1] : null;
-
-    // Previous route label for Back button
-    const backRouteName = this.previousRoute || (AppState.currentView !== 'task' ? AppState.currentView : 'tasks');
-    const backLabel = backRouteName ? (backRouteName.charAt(0).toUpperCase() + backRouteName.slice(1)) : 'Tasks';
-
-    // Layout Mode preference
-    const layoutMode = localStorage.getItem('taskforge_task_layout_mode') || 'centered';
-
-    // Due date status badge
-    let dueStatusHTML = '';
-    if (task.dueDate) {
-      const due = new Date(task.dueDate);
-      const now = new Date();
-      now.setHours(0, 0, 0, 0);
-      const dueMidnight = new Date(due);
-      dueMidnight.setHours(0, 0, 0, 0);
-      const diffDays = Math.round((dueMidnight - now) / (1000 * 60 * 60 * 24));
-      if (task.status === 'done') {
-        dueStatusHTML = `<span class="badge" style="background: rgba(54, 179, 126, 0.15); color: #107e3e;"><i class="fa-regular fa-calendar-check"></i> Completed (${Utils.formatDate(task.dueDate)})</span>`;
-      } else if (diffDays < 0) {
-        dueStatusHTML = `<span class="badge" style="background: rgba(248, 81, 73, 0.16); color: #bb0000; border: 1px solid rgba(248, 81, 73, 0.35); font-weight: 600;"><i class="fa-solid fa-triangle-exclamation"></i> Overdue by ${Math.abs(diffDays)}d (${Utils.formatDate(task.dueDate)})</span>`;
-      } else if (diffDays === 0) {
-        dueStatusHTML = `<span class="badge" style="background: rgba(210, 153, 34, 0.2); color: #E3B341; border: 1px solid rgba(210, 153, 34, 0.4); font-weight: 600;"><i class="fa-regular fa-clock"></i> Due Today</span>`;
-      } else if (diffDays === 1) {
-        dueStatusHTML = `<span class="badge" style="background: rgba(210, 153, 34, 0.15); color: #E3B341;"><i class="fa-regular fa-calendar"></i> Due Tomorrow</span>`;
-      } else if (diffDays <= 4) {
-        dueStatusHTML = `<span class="badge" style="background: rgba(0, 87, 210, 0.15); color: #0057d2;"><i class="fa-regular fa-calendar"></i> Due in ${diffDays} days</span>`;
-      } else {
-        dueStatusHTML = `<span class="badge" style="background: var(--bg-surface-elevated); color: var(--text-secondary);"><i class="fa-regular fa-calendar"></i> ${Utils.formatDate(task.dueDate)}</span>`;
-      }
-    }
-
-    // Type definition
-    const typeIcons = {
-      task: { icon: 'fa-square-check', color: '#0057d2', label: 'Task' },
-      story: { icon: 'fa-bookmark', color: '#6554C0', label: 'Story' },
-      bug: { icon: 'fa-circle-dot', color: '#bb0000', label: 'Bug' },
-      epic: { icon: 'fa-bolt', color: '#8777D9', label: 'Epic' },
-      improvement: { icon: 'fa-circle-arrow-up', color: '#107e3e', label: 'Improvement' },
-      subtask: { icon: 'fa-turn-up fa-rotate-90', color: '#0057d2', label: 'Subtask' }
-    };
-    const currentType = typeIcons[task.type] || typeIcons.task;
-
-    const labels = Array.isArray(task.labels) ? task.labels : [];
-
-    drawer.innerHTML = `
+  drawer.innerHTML = `
       <!-- 1. Executive Full-Page Command Header -->
       <div class="fullpage-task-header">
         <div class="fullpage-header-left">
@@ -1587,9 +1687,11 @@ const TaskModal = {
                   </button>
                 </div>
 
-                <div style="font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
-                  <i class="fa-solid fa-shield-halved" style="color: var(--accent-primary);"></i>
-                  <span>Live Audit Log</span>
+                <div class="audit-live-indicator" title="Every change to this task is recorded automatically">
+                  <span class="audit-live-dot"></span>
+                  <span class="audit-live-text">Live Audit Log</span>
+                  <span class="audit-live-divider"></span>
+                  <span class="audit-live-count" id="audit-live-count">${taskActivities.length} ${taskActivities.length === 1 ? 'event' : 'events'}</span>
                 </div>
               </div>
 
@@ -1620,14 +1722,11 @@ const TaskModal = {
                     <i class="fa-solid fa-timeline" style="font-size: 22px; display: block; margin-bottom: 8px; opacity: 0.5;"></i>
                     No activity recorded yet for this task.
                   </div>
-                ` : `
-                  <div class="audit-timeline">
-                    ${combinedTimeline.map(item => item.type === 'comment' ? this.renderCommentCard(item.data) : this.renderAuditItem(item.data)).join('')}
-                  </div>
-                `}
-              </div>
+                ` : this.renderAuditTimeline(combinedTimeline)
+}
+              </div >
 
-              <!-- PANE 2: COMMENTS ONLY (Discussion Stream) -->
+              < !--PANE 2: COMMENTS ONLY(Discussion Stream)-- >
               <div id="tab-content-comments" class="activity-tab-pane ${activeActivityTab === 'comments' ? 'active' : ''}">
                 ${taskComments.length === 0 ? `
                   <div style="font-size: 13px; color: var(--text-muted); padding: 24px; text-align: center; background: var(--bg-surface-elevated); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
@@ -1641,196 +1740,192 @@ const TaskModal = {
                 `}
               </div>
 
-              <!-- PANE 3: HISTORY & AUDITS ONLY (Timeline) -->
-              <div id="tab-content-activity" class="activity-tab-pane ${activeActivityTab === 'activity' ? 'active' : ''}">
-                ${taskActivities.length === 0 ? `
+              <!--PANE 3: HISTORY & AUDITS ONLY(Timeline)-- >
+  <div id="tab-content-activity" class="activity-tab-pane ${activeActivityTab === 'activity' ? 'active' : ''}">
+    ${taskActivities.length === 0 ? `
                   <div style="font-size: 13px; color: var(--text-muted); padding: 24px; text-align: center; background: var(--bg-surface-elevated); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
                     <i class="fa-solid fa-clock-rotate-left" style="font-size: 22px; display: block; margin-bottom: 8px; opacity: 0.5;"></i>
                     No audit events recorded for this task yet.
                   </div>
-                ` : `
-                  <div class="audit-timeline">
-                    ${taskActivities.map(a => this.renderAuditItem(a)).join('')}
-                  </div>
-                `}
-              </div>
+                ` : this.renderAuditTimeline(taskActivities.map(a => ({type: 'activity', data: a, time: new Date(a.timestamp || 0).getTime() })))}
+  </div>
 
-            </div>
+            </div >
 
+          </div >
+
+          < !--RIGHT PRODUCTIVITY INSPECTOR(340px Sticky)-- >
+  <div class="fullpage-inspector-sidebar">
+
+    <!-- Properties & Attributes Card -->
+    <div class="inspector-card">
+      <div class="inspector-card-title">
+        <span><i class="fa-solid fa-sliders" style="color: var(--accent-primary);"></i> Attributes &amp; Details</span>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 14px;">
+
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Status</label>
+          <select id="detail-task-status" class="form-select">
+            <option value="backlog" ${task.status === 'backlog' ? 'selected' : ''}>Backlog</option>
+            <option value="todo" ${task.status === 'todo' ? 'selected' : ''}>To Do</option>
+            <option value="inprogress" ${task.status === 'inprogress' ? 'selected' : ''}>In Progress</option>
+            <option value="inreview" ${task.status === 'inreview' ? 'selected' : ''}>In Review</option>
+            <option value="done" ${task.status === 'done' ? 'selected' : ''}>Done</option>
+            <option value="blocked" ${task.status === 'blocked' ? 'selected' : ''}>Blocked</option>
+            <option value="cancelled" ${task.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
+          </select>
+        </div>
+
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Priority</label>
+          <select id="detail-task-priority" class="form-select">
+            <option value="critical" ${task.priority === 'critical' ? 'selected' : ''}>Critical</option>
+            <option value="highest" ${task.priority === 'highest' ? 'selected' : ''}>Highest</option>
+            <option value="high" ${task.priority === 'high' ? 'selected' : ''}>High</option>
+            <option value="medium" ${task.priority === 'medium' ? 'selected' : ''}>Medium</option>
+            <option value="low" ${task.priority === 'low' ? 'selected' : ''}>Low</option>
+            <option value="lowest" ${task.priority === 'lowest' ? 'selected' : ''}>Lowest</option>
+          </select>
+        </div>
+
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Issue Type</label>
+          <select id="detail-task-type" class="form-select">
+            <option value="task" ${task.type === 'task' ? 'selected' : ''}>Task</option>
+            <option value="story" ${task.type === 'story' ? 'selected' : ''}>Story</option>
+            <option value="bug" ${task.type === 'bug' ? 'selected' : ''}>Bug</option>
+            <option value="epic" ${task.type === 'epic' ? 'selected' : ''}>Epic</option>
+            <option value="improvement" ${task.type === 'improvement' ? 'selected' : ''}>Improvement</option>
+            <option value="subtask" ${task.type === 'subtask' ? 'selected' : ''}>Subtask</option>
+          </select>
+        </div>
+
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Project</label>
+          <select id="detail-task-project" class="form-select">
+            ${AppState.projects.map(p => `<option value="${p.id}" ${p.id === task.projectId ? 'selected' : ''}>${Utils.escapeHTML(p.name)} (${p.key})</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600; display: flex; align-items: center; justify-content: space-between;">
+            <span><i class="fa-solid fa-repeat" style="color: var(--accent-primary);"></i> Sprint Status</span>
+          </label>
+          <div id="detail-task-sprint-blocks" class="task-sprint-blocks-container">
+            ${this.renderTaskSprintBlocksHTML(task)}
           </div>
+        </div>
 
-          <!-- RIGHT PRODUCTIVITY INSPECTOR (340px Sticky) -->
-          <div class="fullpage-inspector-sidebar">
-            
-            <!-- Properties & Attributes Card -->
-            <div class="inspector-card">
-              <div class="inspector-card-title">
-                <span><i class="fa-solid fa-sliders" style="color: var(--accent-primary);"></i> Attributes &amp; Details</span>
-              </div>
-
-              <div style="display: flex; flex-direction: column; gap: 14px;">
-                
-                <div class="form-group" style="margin: 0;">
-                  <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Status</label>
-                  <select id="detail-task-status" class="form-select">
-                    <option value="backlog" ${task.status === 'backlog' ? 'selected' : ''}>Backlog</option>
-                    <option value="todo" ${task.status === 'todo' ? 'selected' : ''}>To Do</option>
-                    <option value="inprogress" ${task.status === 'inprogress' ? 'selected' : ''}>In Progress</option>
-                    <option value="inreview" ${task.status === 'inreview' ? 'selected' : ''}>In Review</option>
-                    <option value="done" ${task.status === 'done' ? 'selected' : ''}>Done</option>
-                    <option value="blocked" ${task.status === 'blocked' ? 'selected' : ''}>Blocked</option>
-                    <option value="cancelled" ${task.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
-                  </select>
-                </div>
-
-                <div class="form-group" style="margin: 0;">
-                  <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Priority</label>
-                  <select id="detail-task-priority" class="form-select">
-                    <option value="critical" ${task.priority === 'critical' ? 'selected' : ''}>Critical</option>
-                    <option value="highest" ${task.priority === 'highest' ? 'selected' : ''}>Highest</option>
-                    <option value="high" ${task.priority === 'high' ? 'selected' : ''}>High</option>
-                    <option value="medium" ${task.priority === 'medium' ? 'selected' : ''}>Medium</option>
-                    <option value="low" ${task.priority === 'low' ? 'selected' : ''}>Low</option>
-                    <option value="lowest" ${task.priority === 'lowest' ? 'selected' : ''}>Lowest</option>
-                  </select>
-                </div>
-
-                <div class="form-group" style="margin: 0;">
-                  <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Issue Type</label>
-                  <select id="detail-task-type" class="form-select">
-                    <option value="task" ${task.type === 'task' ? 'selected' : ''}>Task</option>
-                    <option value="story" ${task.type === 'story' ? 'selected' : ''}>Story</option>
-                    <option value="bug" ${task.type === 'bug' ? 'selected' : ''}>Bug</option>
-                    <option value="epic" ${task.type === 'epic' ? 'selected' : ''}>Epic</option>
-                    <option value="improvement" ${task.type === 'improvement' ? 'selected' : ''}>Improvement</option>
-                    <option value="subtask" ${task.type === 'subtask' ? 'selected' : ''}>Subtask</option>
-                  </select>
-                </div>
-
-                <div class="form-group" style="margin: 0;">
-                  <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Project</label>
-                  <select id="detail-task-project" class="form-select">
-                    ${AppState.projects.map(p => `<option value="${p.id}" ${p.id === task.projectId ? 'selected' : ''}>${Utils.escapeHTML(p.name)} (${p.key})</option>`).join('')}
-                  </select>
-                </div>
-
-                <div class="form-group" style="margin: 0;">
-                  <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600; display: flex; align-items: center; justify-content: space-between;">
-                    <span><i class="fa-solid fa-repeat" style="color: var(--accent-primary);"></i> Sprint Status</span>
-                  </label>
-                  <div id="detail-task-sprint-blocks" class="task-sprint-blocks-container">
-                    ${this.renderTaskSprintBlocksHTML(task)}
-                  </div>
-                </div>
-
-                <div class="form-group" style="margin: 0;">
-                  <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;"><i class="fa-solid fa-bolt" style="color: var(--accent-purple);"></i> Epic</label>
-                  <select id="detail-task-epic" class="form-select">
-                    <option value="">None</option>
-                    ${AppState.epics.map(e => `
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;"><i class="fa-solid fa-bolt" style="color: var(--accent-purple);"></i> Epic</label>
+          <select id="detail-task-epic" class="form-select">
+            <option value="">None</option>
+            ${AppState.epics.map(e => `
                       <option value="${e.id}" ${task.epicId === e.id ? 'selected' : ''}>
                         ${Utils.escapeHTML(e.title)}
                       </option>
                     `).join('')}
-                  </select>
-                </div>
+          </select>
+        </div>
 
-                <div class="form-row" style="margin: 0; gap: 10px;">
-                  <div class="form-group" style="margin: 0; flex: 1;">
-                    <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Start Date</label>
-                    <input type="date" id="detail-task-start" class="form-input" style="height: 36px; font-size: 12px;" value="${Utils.toDateInputValue(task.startDate)}">
-                  </div>
-                  <div class="form-group" style="margin: 0; flex: 1;">
-                    <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Due Date</label>
-                    <input type="date" id="detail-task-due" class="form-input" style="height: 36px; font-size: 12px;" value="${Utils.toDateInputValue(task.dueDate)}">
-                  </div>
-                </div>
+        <div class="form-row" style="margin: 0; gap: 10px;">
+          <div class="form-group" style="margin: 0; flex: 1;">
+            <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Start Date</label>
+            <input type="date" id="detail-task-start" class="form-input" style="height: 36px; font-size: 12px;" value="${Utils.toDateInputValue(task.startDate)}">
+          </div>
+          <div class="form-group" style="margin: 0; flex: 1;">
+            <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Due Date</label>
+            <input type="date" id="detail-task-due" class="form-input" style="height: 36px; font-size: 12px;" value="${Utils.toDateInputValue(task.dueDate)}">
+          </div>
+        </div>
 
-                <div class="form-group" style="margin: 0;">
-                  <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Story Points ${totalSubtasks > 0 ? '<span style="font-size: 10px; color: var(--text-muted); font-weight: 400;">(Sum of child subtasks)</span>' : ''}</label>
-                  <input type="number" id="detail-task-points" class="form-input" min="0" style="height: 36px; font-size: 13px;" value="${task.storyPoints !== undefined && task.storyPoints !== null ? task.storyPoints : (task.type === 'subtask' ? 1 : 0)}" ${totalSubtasks > 0 ? 'readonly title="Automatically calculated from subtasks"' : ''}>
-                </div>
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Story Points ${totalSubtasks > 0 ? '<span style="font-size: 10px; color: var(--text-muted); font-weight: 400;">(Sum of child subtasks)</span>' : ''}</label>
+          <input type="number" id="detail-task-points" class="form-input" min="0" style="height: 36px; font-size: 13px;" value="${task.storyPoints !== undefined && task.storyPoints !== null ? task.storyPoints : (task.type === 'subtask' ? 1 : 0)}" ${totalSubtasks > 0 ? 'readonly title="Automatically calculated from subtasks"' : ''}>
+        </div>
 
-                <div class="form-group" style="margin: 0;">
-                  <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Recurrence</label>
-                  <select id="detail-task-recurring" class="form-select">
-                    <option value="">None (One-time)</option>
-                    <option value="daily" ${task.recurring && task.recurring.frequency === 'daily' ? 'selected' : ''}>Daily</option>
-                    <option value="weekly" ${task.recurring && task.recurring.frequency === 'weekly' ? 'selected' : ''}>Weekly</option>
-                    <option value="monthly" ${task.recurring && task.recurring.frequency === 'monthly' ? 'selected' : ''}>Monthly</option>
-                  </select>
-                </div>
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Recurrence</label>
+          <select id="detail-task-recurring" class="form-select">
+            <option value="">None (One-time)</option>
+            <option value="daily" ${task.recurring && task.recurring.frequency === 'daily' ? 'selected' : ''}>Daily</option>
+            <option value="weekly" ${task.recurring && task.recurring.frequency === 'weekly' ? 'selected' : ''}>Weekly</option>
+            <option value="monthly" ${task.recurring && task.recurring.frequency === 'monthly' ? 'selected' : ''}>Monthly</option>
+          </select>
+        </div>
 
-                <!-- Labels / Tags interactive manager -->
-                <div class="form-group" style="margin: 0;">
-                  <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;"><i class="fa-solid fa-tags" style="color: var(--accent-primary);"></i> Labels</label>
-                  <div style="display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px;">
-                    ${labels.length === 0 ? `<span style="font-size: 11px; color: var(--text-muted);">No labels attached</span>` : labels.map(l => `
+        <!-- Labels / Tags interactive manager -->
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;"><i class="fa-solid fa-tags" style="color: var(--accent-primary);"></i> Labels</label>
+          <div style="display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px;">
+            ${labels.length === 0 ? `<span style="font-size: 11px; color: var(--text-muted);">No labels attached</span>` : labels.map(l => `
                       <span class="badge" style="background: var(--bg-surface-elevated); color: var(--text-primary); border: 1px solid var(--border-subtle); display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 8px;">
                         ${Utils.escapeHTML(l)}
                         <i class="fa-solid fa-xmark del-label-btn" data-label="${Utils.escapeHTML(l)}" style="cursor: pointer; opacity: 0.6; font-size: 10px;" title="Remove tag"></i>
                       </span>
                     `).join('')}
-                  </div>
-                  <div style="display: flex; gap: 6px;">
-                    <input type="text" id="detail-new-label-input" class="form-input" placeholder="Add tag..." style="font-size: 12px; height: 32px; padding: 4px 10px; flex: 1;">
-                    <button id="detail-btn-add-label" class="btn btn-secondary btn-sm" style="font-size: 11px; height: 32px; padding: 0 10px;">Add</button>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-
-            <!-- Time Tracking Card -->
-            <div class="inspector-card">
-              <div class="inspector-card-title">
-                <span><i class="fa-solid fa-stopwatch" style="color: var(--accent-warning);"></i> Time Tracking</span>
-                <button id="btn-log-time" class="btn btn-ghost btn-xs" title="Log time manually" style="color: var(--text-muted); font-size: 11px;">
-                  <i class="fa-solid fa-pen-to-square"></i> Log
-                </button>
-              </div>
-
-              <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 8px;">
-                <span>Tracked: <strong style="color: var(--accent-primary);">${Utils.formatMinutes(task.trackedTime)}</strong></span>
-                <span>Estimate: <strong style="color: var(--text-primary);">${Utils.formatMinutes(task.estimate)}</strong></span>
-              </div>
-
-              <!-- Time Track Bar -->
-              <div style="height: 6px; background: var(--bg-app); border-radius: 3px; overflow: hidden; margin-bottom: 12px;">
-                <div style="width: ${task.estimate ? Math.min(100, Math.round(((task.trackedTime || 0) / task.estimate) * 100)) : 0}%; height: 100%; background: linear-gradient(90deg, #0057d2, #107e3e); border-radius: 3px;"></div>
-              </div>
-
-              <button id="btn-timer-toggle" class="btn btn-secondary btn-sm" style="width: 100%; justify-content: center; height: 34px;">
-                <i class="fa-solid fa-play"></i> Start Live Timer
-              </button>
-            </div>
-
-            <!-- Task Metadata & Quick Shortcuts -->
-            <div class="inspector-card" style="font-size: 12px; color: var(--text-secondary);">
-              <div class="inspector-card-title">
-                <span><i class="fa-solid fa-circle-info" style="color: var(--text-muted);"></i> Metadata &amp; Keys</span>
-              </div>
-              <div style="display: flex; flex-direction: column; gap: 8px;">
-                <div style="display: flex; justify-content: space-between;">
-                  <span style="color: var(--text-muted);">Created:</span>
-                  <span style="font-weight: 500;">${Utils.formatDate(task.createdAt)}</span>
-                </div>
-                <div style="display: flex; justify-content: space-between;">
-                  <span style="color: var(--text-muted);">Updated:</span>
-                  <span style="font-weight: 500;">${Utils.formatRelativeDate(task.updatedAt || task.createdAt)}</span>
-                </div>
-                <div style="display: flex; justify-content: space-between;">
-                  <span style="color: var(--text-muted);">Shortcuts:</span>
-                  <span style="font-family: var(--font-mono); font-size: 11px;">Esc (Exit), Alt+↑/↓</span>
-                </div>
-              </div>
-            </div>
-
           </div>
+          <div style="display: flex; gap: 6px;">
+            <input type="text" id="detail-new-label-input" class="form-input" placeholder="Add tag..." style="font-size: 12px; height: 32px; padding: 4px 10px; flex: 1;">
+              <button id="detail-btn-add-label" class="btn btn-secondary btn-sm" style="font-size: 11px; height: 32px; padding: 0 10px;">Add</button>
+          </div>
+        </div>
 
+      </div>
+    </div>
+
+    <!-- Time Tracking Card -->
+    <div class="inspector-card">
+      <div class="inspector-card-title">
+        <span><i class="fa-solid fa-stopwatch" style="color: var(--accent-warning);"></i> Time Tracking</span>
+        <button id="btn-log-time" class="btn btn-ghost btn-xs" title="Log time manually" style="color: var(--text-muted); font-size: 11px;">
+          <i class="fa-solid fa-pen-to-square"></i> Log
+        </button>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 8px;">
+        <span>Tracked: <strong style="color: var(--accent-primary);">${Utils.formatMinutes(task.trackedTime)}</strong></span>
+        <span>Estimate: <strong style="color: var(--text-primary);">${Utils.formatMinutes(task.estimate)}</strong></span>
+      </div>
+
+      <!-- Time Track Bar -->
+      <div style="height: 6px; background: var(--bg-app); border-radius: 3px; overflow: hidden; margin-bottom: 12px;">
+        <div style="width: ${task.estimate ? Math.min(100, Math.round(((task.trackedTime || 0) / task.estimate) * 100)) : 0}%; height: 100%; background: linear-gradient(90deg, #0057d2, #107e3e); border-radius: 3px;"></div>
+      </div>
+
+      <button id="btn-timer-toggle" class="btn btn-secondary btn-sm" style="width: 100%; justify-content: center; height: 34px;">
+        <i class="fa-solid fa-play"></i> Start Live Timer
+      </button>
+    </div>
+
+    <!-- Task Metadata & Quick Shortcuts -->
+    <div class="inspector-card" style="font-size: 12px; color: var(--text-secondary);">
+      <div class="inspector-card-title">
+        <span><i class="fa-solid fa-circle-info" style="color: var(--text-muted);"></i> Metadata &amp; Keys</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div style="display: flex; justify-content: space-between;">
+          <span style="color: var(--text-muted);">Created:</span>
+          <span style="font-weight: 500;">${Utils.formatDate(task.createdAt)}</span>
+        </div>
+        <div style="display: flex; justify-content: space-between;">
+          <span style="color: var(--text-muted);">Updated:</span>
+          <span style="font-weight: 500;">${Utils.formatRelativeDate(task.updatedAt || task.createdAt)}</span>
+        </div>
+        <div style="display: flex; justify-content: space-between;">
+          <span style="color: var(--text-muted);">Shortcuts:</span>
+          <span style="font-family: var(--font-mono); font-size: 11px;">Esc (Exit), Alt+↑/↓</span>
         </div>
       </div>
-    `;
+    </div>
+
+  </div>
+
+        </div >
+      </div >
+  `;
 
     this.attachDrawerListeners(task);
     this._lastRenderedTaskId = task.id;
@@ -1892,9 +1987,9 @@ const TaskModal = {
     if (copyKeyBtn) {
       copyKeyBtn.addEventListener('click', () => {
         navigator.clipboard.writeText(task.key).then(() => {
-          Toast.success(`Copied ${task.key} to clipboard`);
+          Toast.success(`Copied ${ task.key } to clipboard`);
         }).catch(() => {
-          Toast.info(`Key: ${task.key}`);
+          Toast.info(`Key: ${ task.key } `);
         });
       });
     }
@@ -1903,7 +1998,7 @@ const TaskModal = {
     const shareBtn = document.getElementById('drawer-btn-share');
     if (shareBtn) {
       shareBtn.addEventListener('click', () => {
-        const fullUrl = window.location.origin + window.location.pathname + `#/task?id=${task.id}`;
+        const fullUrl = window.location.origin + window.location.pathname + `# / task ? id = ${ task.id } `;
         navigator.clipboard.writeText(fullUrl).then(() => {
           Toast.success('Direct task link copied to clipboard');
         }).catch(() => {
@@ -1958,7 +2053,7 @@ const TaskModal = {
         const newT = AppState.duplicateTask(taskId);
         if (newT) {
           this.openDetail(newT.id, true);
-          Toast.success(`Duplicated as ${newT.key}`);
+          Toast.success(`Duplicated as ${ newT.key } `);
         }
       });
     }
@@ -1967,7 +2062,7 @@ const TaskModal = {
     const delBtn = document.getElementById('drawer-btn-delete');
     if (delBtn) {
       delBtn.addEventListener('click', () => {
-        Modal.confirm('Delete Task', `Are you sure you want to delete ${task.key}? This action cannot be undone.`, () => {
+        Modal.confirm('Delete Task', `Are you sure you want to delete ${ task.key }? This action cannot be undone.`, () => {
           this.closeDetail();
           AppState.deleteTask(taskId, true, true);
         });
@@ -1988,7 +2083,7 @@ const TaskModal = {
     if (titleInput) {
       const resizeTitle = () => {
         titleInput.style.height = 'auto';
-        titleInput.style.height = `${Math.max(38, titleInput.scrollHeight)}px`;
+        titleInput.style.height = `${ Math.max(38, titleInput.scrollHeight) } px`;
       };
       resizeTitle();
       titleInput.addEventListener('input', resizeTitle);
@@ -2018,7 +2113,7 @@ const TaskModal = {
     if (descInput) {
       const resizeDesc = () => {
         descInput.style.height = 'auto';
-        descInput.style.height = `${Math.max(140, descInput.scrollHeight)}px`;
+        descInput.style.height = `${ Math.max(140, descInput.scrollHeight) } px`;
       };
       resizeDesc();
       descInput.addEventListener('input', resizeDesc);
@@ -2269,8 +2364,8 @@ const TaskModal = {
       } else if (items.length === 1) {
         newChkPreview.textContent = `Preview: "${items[0]}"`;
       } else {
-        const previewStr = items.slice(0, 3).join(', ') + (items.length > 3 ? `, ... (+${items.length - 3} more)` : '');
-        newChkPreview.textContent = `Preview (${items.length} items): ${previewStr}`;
+        const previewStr = items.slice(0, 3).join(', ') + (items.length > 3 ? `, ... (+${ items.length - 3 } more)` : '');
+        newChkPreview.textContent = `Preview(${ items.length } items): ${ previewStr } `;
       }
     };
 
@@ -2303,7 +2398,7 @@ const TaskModal = {
         });
       });
       AppState.updateTask(taskId, { checklist: list });
-      Toast.success(items.length > 1 ? `${items.length} checklist items added (${items[0]} ... ${items[items.length - 1]})` : 'Checklist item added');
+      Toast.success(items.length > 1 ? `${ items.length } checklist items added(${ items[0]} ...${ items[items.length - 1]})` : 'Checklist item added');
       newChkInput.value = '';
       if (newChkPreview) newChkPreview.textContent = '';
       const updated = AppState.tasks.find(t => t.id === taskId);
@@ -2367,8 +2462,8 @@ const TaskModal = {
       } else if (items.length === 1) {
         newStPreview.textContent = `Preview: "${items[0]}"`;
       } else {
-        const previewStr = items.slice(0, 3).join(', ') + (items.length > 3 ? `, ... (+${items.length - 3} more)` : '');
-        newStPreview.textContent = `Preview (${items.length} subtasks): ${previewStr}`;
+        const previewStr = items.slice(0, 3).join(', ') + (items.length > 3 ? `, ... (+${ items.length - 3 } more)` : '');
+        newStPreview.textContent = `Preview(${ items.length } subtasks): ${ previewStr } `;
       }
     };
 
@@ -2406,7 +2501,7 @@ const TaskModal = {
           storyPoints: 1
         });
       });
-      Toast.success(items.length > 1 ? `${items.length} subtasks created (${items[0]} ... ${items[items.length - 1]})` : `Subtask ${lastCreated ? lastCreated.key : ''} created`);
+      Toast.success(items.length > 1 ? `${ items.length } subtasks created(${ items[0]} ...${ items[items.length - 1]})` : `Subtask ${ lastCreated ? lastCreated.key : '' } created`);
       newStInput.value = '';
       if (newStPreview) newStPreview.textContent = '';
       const updated = AppState.tasks.find(t => t.id === taskId);
@@ -2504,8 +2599,8 @@ const TaskModal = {
       } else if (items.length === 1) {
         newMergedPreview.textContent = `Preview: "${items[0]}"`;
       } else {
-        const previewStr = items.slice(0, 3).join(', ') + (items.length > 3 ? `, ... (+${items.length - 3} more)` : '');
-        newMergedPreview.textContent = `Preview (${items.length} items): ${previewStr}`;
+        const previewStr = items.slice(0, 3).join(', ') + (items.length > 3 ? `, ... (+${ items.length - 3 } more)` : '');
+        newMergedPreview.textContent = `Preview(${ items.length } items): ${ previewStr } `;
       }
     };
 
@@ -2546,7 +2641,7 @@ const TaskModal = {
             storyPoints: 1
           });
         });
-        Toast.success(items.length > 1 ? `${items.length} subtasks created (${items[0]} ... ${items[items.length - 1]})` : `Subtask ${lastCreated ? lastCreated.key : ''} created`);
+        Toast.success(items.length > 1 ? `${ items.length } subtasks created(${ items[0]} ...${ items[items.length - 1]})` : `Subtask ${ lastCreated ? lastCreated.key : '' } created`);
       } else {
         const list = [...(task.checklist || [])];
         items.forEach(text => {
@@ -2557,7 +2652,7 @@ const TaskModal = {
           });
         });
         AppState.updateTask(taskId, { checklist: list });
-        Toast.success(items.length > 1 ? `${items.length} checklist items added (${items[0]} ... ${items[items.length - 1]})` : 'Checklist item added');
+        Toast.success(items.length > 1 ? `${ items.length } checklist items added(${ items[0]} ...${ items[items.length - 1]})` : 'Checklist item added');
       }
 
       newMergedInput.value = '';
@@ -2587,7 +2682,7 @@ const TaskModal = {
     if (btnChkToSub) {
       btnChkToSub.addEventListener('click', () => {
         const count = AppState.mergeChecklistToSubtasks(taskId);
-        Toast.success(`Converted ${count} checklist item(s) to subtasks`);
+        Toast.success(`Converted ${ count } checklist item(s) to subtasks`);
         const updated = AppState.tasks.find(t => t.id === taskId);
         this.renderDrawerContent(drawer, updated);
       });
@@ -2597,7 +2692,7 @@ const TaskModal = {
     if (btnSubToChk) {
       btnSubToChk.addEventListener('click', () => {
         const count = AppState.mergeSubtasksToChecklist(taskId);
-        Toast.success(`Imported ${count} subtask(s) into checklist`);
+        Toast.success(`Imported ${ count } subtask(s) into checklist`);
         const updated = AppState.tasks.find(t => t.id === taskId);
         this.renderDrawerContent(drawer, updated);
       });
@@ -2698,7 +2793,7 @@ const TaskModal = {
             AppState.updateTask(taskId, { trackedTime: (task.trackedTime || 0) + mins });
             const updated = AppState.tasks.find(t => t.id === taskId);
             this.renderDrawerContent(drawer, updated);
-            Toast.success(`Logged ${mins} minutes`);
+            Toast.success(`Logged ${ mins } minutes`);
           }
         }, '30');
       });
@@ -2808,7 +2903,7 @@ const TaskModal = {
         return [text.replace(/\{\}/g, String(start))];
       }
       if (start !== 1) {
-        return [`${text} ${start}`];
+        return [`${ text } ${ start } `];
       }
       return [text];
     }
@@ -2822,7 +2917,7 @@ const TaskModal = {
         if (hasPlaceholder) {
           items.push(text.replace(/\{\}/g, String(i)));
         } else {
-          items.push(`${text} ${i}`);
+          items.push(`${ text } ${ i } `);
         }
       }
     } else {
@@ -2830,7 +2925,7 @@ const TaskModal = {
         if (hasPlaceholder) {
           items.push(text.replace(/\{\}/g, String(i)));
         } else {
-          items.push(`${text} ${i}`);
+          items.push(`${ text } ${ i } `);
         }
       }
     }
@@ -2862,7 +2957,7 @@ const TaskModal = {
     }
 
     const modalBody = `
-      <div style="display: flex; flex-direction: column; gap: 16px;">
+  < div style = "display: flex; flex-direction: column; gap: 16px;" >
         <div style="font-size: 13px; color: var(--text-secondary); line-height: 1.5;">
           Renumber all existing <b>${isChecklist ? 'checklist items' : isSubtask ? 'child subtasks' : 'items'}</b> with a uniform custom numbering sequence (e.g. <code>task 2, task 3, task 4...</code>).
         </div>
@@ -2902,11 +2997,11 @@ const TaskModal = {
           <div id="renumber-preview-list" style="max-height: 220px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 8px; display: flex; flex-direction: column; gap: 6px;">
           </div>
         </div>
-      </div>
-    `;
+      </div >
+  `;
 
     Modal.open({
-      title: `<i class="fa-solid fa-arrow-down-1-9" style="color: var(--accent-primary);"></i> Renumber ${isChecklist ? 'Checklist Items' : isSubtask ? 'Child Subtasks' : 'Items'}`,
+      title: `< i class="fa-solid fa-arrow-down-1-9" style = "color: var(--accent-primary);" ></i > Renumber ${ isChecklist ? 'Checklist Items' : isSubtask ? 'Child Subtasks' : 'Items' } `,
       body: modalBody,
       size: 'md',
       footerButtons: [
@@ -2929,10 +3024,10 @@ const TaskModal = {
 
             const formatItem = (originalTitle, index) => {
               const num = startNum + index;
-              let base = pattern.includes('{}') ? pattern.replace(/\{\}/g, String(num)) : `${pattern} ${num}`;
+              let base = pattern.includes('{}') ? pattern.replace(/\{\}/g, String(num)) : `${ pattern } ${ num } `;
               if (keepOriginal && originalTitle) {
                 const cleanOriginal = originalTitle.replace(/^(task\s*\d+|step\s*\d+|\d+[\.\)\-\:]\s*)\s*[-:]?\s*/i, '').trim() || originalTitle;
-                return `${base} - ${cleanOriginal}`;
+                return `${ base } - ${ cleanOriginal } `;
               }
               return base;
             };
@@ -2943,13 +3038,13 @@ const TaskModal = {
                 text: formatItem(item.text, idx)
               }));
               AppState.updateTask(taskId, { checklist: updatedChecklist });
-              Toast.success(`Renumbered ${updatedChecklist.length} checklist items (${formatItem('', 0)} ... ${formatItem('', updatedChecklist.length - 1)})`);
+              Toast.success(`Renumbered ${ updatedChecklist.length } checklist items(${ formatItem('', 0) } ...${ formatItem('', updatedChecklist.length - 1)})`);
             } else if (isSubtask) {
               subtaskItems.forEach((st, idx) => {
                 const newTitle = formatItem(st.title, idx);
                 AppState.updateTask(st.id, { title: newTitle });
               });
-              Toast.success(`Renumbered ${subtaskItems.length} subtasks (${formatItem('', 0)} ... ${formatItem('', subtaskItems.length - 1)})`);
+              Toast.success(`Renumbered ${ subtaskItems.length } subtasks(${ formatItem('', 0) } ...${ formatItem('', subtaskItems.length - 1)})`);
             } else {
               let globalIdx = 0;
               const updatedChecklist = checklistItems.map((item) => ({
@@ -2961,7 +3056,7 @@ const TaskModal = {
                 const newTitle = formatItem(st.title, globalIdx++);
                 AppState.updateTask(st.id, { title: newTitle });
               });
-              Toast.success(`Renumbered ${globalIdx} items (${formatItem('', 0)} ... ${formatItem('', globalIdx - 1)})`);
+              Toast.success(`Renumbered ${ globalIdx } items(${ formatItem('', 0) } ...${ formatItem('', globalIdx - 1)})`);
             }
 
             Modal.close();
@@ -2991,26 +3086,26 @@ const TaskModal = {
       if (endEl) endEl.value = endNum;
 
       if (previewCountEl) {
-        previewCountEl.textContent = `${totalCount} item${totalCount !== 1 ? 's' : ''} (start: ${startNum}, end: ${endNum})`;
+        previewCountEl.textContent = `${ totalCount } item${ totalCount !== 1 ? 's' : '' } (start: ${ startNum }, end: ${ endNum })`;
       }
 
       const itemsToDisplay = isChecklist ? checklistItems.map(c => c.text) : (isSubtask ? subtaskItems.map(s => s.title) : [...checklistItems.map(c => c.text), ...subtaskItems.map(s => s.title)]);
 
       previewListEl.innerHTML = itemsToDisplay.slice(0, 50).map((orig, idx) => {
         const num = startNum + idx;
-        let base = pattern.includes('{}') ? pattern.replace(/\{\}/g, String(num)) : `${pattern} ${num}`;
+        let base = pattern.includes('{}') ? pattern.replace(/\{\}/g, String(num)) : `${ pattern } ${ num } `;
         if (keepOriginal && orig) {
           const cleanOriginal = orig.replace(/^(task\s*\d+|step\s*\d+|\d+[\.\)\-\:]\s*)\s*[-:]?\s*/i, '').trim() || orig;
-          base = `${base} - ${cleanOriginal}`;
+          base = `${ base } - ${ cleanOriginal } `;
         }
         return `
-          <div style="display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; background: var(--bg-surface-elevated); border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); font-size: 12px;">
+  < div style = "display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; background: var(--bg-surface-elevated); border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); font-size: 12px;" >
             <span style="color: var(--text-muted); text-decoration: line-through; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${Utils.escapeHTML(orig)}</span>
             <i class="fa-solid fa-arrow-right" style="color: var(--accent-primary); font-size: 10px;"></i>
             <span style="color: var(--accent-primary); font-weight: 600; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${Utils.escapeHTML(base)}</span>
-          </div>
-        `;
-      }).join('') + (totalCount > 50 ? `<div style="font-size: 11px; color: var(--text-muted); text-align: center; padding: 4px;">...and ${totalCount - 50} more items</div>` : '');
+          </div >
+  `;
+      }).join('') + (totalCount > 50 ? `< div style = "font-size: 11px; color: var(--text-muted); text-align: center; padding: 4px;" >...and ${ totalCount - 50 } more items</div > ` : '');
     };
 
     if (patternEl) patternEl.addEventListener('input', updateRenumberPreview);
