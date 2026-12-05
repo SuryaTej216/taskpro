@@ -65,17 +65,27 @@ const BacklogView = {
       });
     const completedSprints = [...projectSprints.filter(s => s.status === 'completed')].reverse();
 
-    const activeTasks = activeSprint ? filteredTasks.filter(t => t.sprintId === activeSprint.id) : [];
-    const backlogTasks = filteredTasks
+    // Pending carried-over tasks still inside a completed sprint's 2-day buffer period
+    // Held exclusively in the Buffer Tasks panel until completed or the 2-day buffer expires
+    const bufferEntries = typeof AppState.getBufferTasks === 'function'
+      ? AppState.getBufferTasks(filteredTasks)
+      : [];
+    const bufferTaskIds = new Set(bufferEntries.map(e => e.task.id));
+    this._bufferByTaskId = new Map(bufferEntries.map(e => [e.task.id, e]));
+
+    const nonBufferTasks = filteredTasks.filter(t => !bufferTaskIds.has(t.id));
+
+    const activeTasks = activeSprint ? nonBufferTasks.filter(t => t.sprintId === activeSprint.id) : [];
+    const backlogTasks = nonBufferTasks
       .filter(t => !t.sprintId && t.status !== 'done' && t.status !== 'cancelled')
       .sort((a, b) => this._sortByItemId(a, b));
 
     const plannedTotalItems = plannedSprints.reduce(
-      (sum, sp) => sum + filteredTasks.filter(t => t.sprintId === sp.id).length,
+      (sum, sp) => sum + nonBufferTasks.filter(t => t.sprintId === sp.id).length,
       0
     );
     const plannedTotalPts = plannedSprints.reduce((sum, sp) => {
-      return sum + filteredTasks.filter(t => t.sprintId === sp.id).reduce((pts, t) => pts + (Number(t.storyPoints) || 0), 0);
+      return sum + nonBufferTasks.filter(t => t.sprintId === sp.id).reduce((pts, t) => pts + (Number(t.storyPoints) || 0), 0);
     }, 0);
 
     const completedStatsList = completedSprints.map(s => this._analyzeCompletedSprint(s, filteredTasks.filter(t => t.sprintId === s.id)));
@@ -88,7 +98,8 @@ const BacklogView = {
       selectedProjectId,
       selectedProject,
       projectSprints,
-      filteredTasks,
+      filteredTasks: nonBufferTasks,
+      allFilteredTasks: filteredTasks,
       activeSprint,
       plannedSprints,
       completedSprints,
@@ -97,7 +108,8 @@ const BacklogView = {
       plannedTotalItems,
       plannedTotalPts,
       avgDeliveryPct,
-      totalCompletedPts
+      totalCompletedPts,
+      bufferEntries
     };
   },
 
@@ -483,9 +495,14 @@ const BacklogView = {
       backlogSlot.innerHTML = this._renderBacklogPoolList(data.backlogTasks, quickTargetSprint, data.selectedProjectId);
     }
 
+    const bufferSlot = container.querySelector('[data-sp-refresh="buffer"]');
+    if (bufferSlot) {
+      bufferSlot.innerHTML = this._renderBufferTasksRowsHTML(data.bufferEntries, data.selectedProjectId);
+    }
+
     const historySlot = container.querySelector('[data-sp-refresh="history"]');
     if (historySlot) {
-      historySlot.innerHTML = this._renderCompletedHistoryHTML(data.completedSprints, data.filteredTasks);
+      historySlot.innerHTML = this._renderCompletedHistoryHTML(data.completedSprints, data.allFilteredTasks || data.filteredTasks);
     }
 
     this._bindDynamicInteractions(container);
@@ -1021,8 +1038,8 @@ const BacklogView = {
             <strong>${isAutoExpired ? `Time Window Elapsed for "${esc(sprint.name)}" — No Next Sprint Scheduled` : `No Upcoming Sprint Scheduled After "${esc(sprint.name)}"`}</strong>
             <p>
               ${incomplete.length > 0
-                ? `<strong>${incomplete.length} open item${incomplete.length === 1 ? '' : 's'}</strong>${openPts > 0 ? ` (${openPts} pts)` : ''} need a rollover target, or can return to the backlog.`
-                : `${completed.length} item${completed.length === 1 ? '' : 's'} delivered${donePts > 0 ? ` (${donePts} pts)` : ''}. Schedule a follow-up cycle or close now.`}
+        ? `<strong>${incomplete.length} open item${incomplete.length === 1 ? '' : 's'}</strong>${openPts > 0 ? ` (${openPts} pts)` : ''} need a rollover target, or can return to the backlog.`
+        : `${completed.length} item${completed.length === 1 ? '' : 's'} delivered${donePts > 0 ? ` (${donePts} pts)` : ''}. Schedule a follow-up cycle or close now.`}
             </p>
           </div>
         </div>
@@ -1610,7 +1627,8 @@ const BacklogView = {
       activeTasks,
       backlogTasks,
       avgDeliveryPct,
-      totalCompletedPts
+      totalCompletedPts,
+      bufferEntries
     } = data;
 
     const isAutoPilotOn = !(AppState.settings && AppState.settings.autoSprintSchedule === false);
@@ -1708,29 +1726,99 @@ const BacklogView = {
           <!-- SCENARIO 2 / 3: ACTIVE SPRINT CARD OR PROMOTED NEXT-UP / COMPLETED LAUNCHPAD -->
           <section class="sp-primary-zone" aria-label="${activeSprint ? 'Active sprint' : 'Next sprint planning'}">
             ${activeSprint
-              ? this.renderActiveSprintStudio(activeSprint, activeTasks, backlogTasks.length, selectedProjectId)
-              : this.renderNoActiveSprintHero(plannedSprints, filteredTasks, backlogTasks.length, completedSprints, avgDeliveryPct, selectedProjectId)}
+        ? this.renderActiveSprintStudio(activeSprint, activeTasks, backlogTasks.length, selectedProjectId)
+        : this.renderNoActiveSprintHero(plannedSprints, filteredTasks, backlogTasks.length, completedSprints, avgDeliveryPct, selectedProjectId)}
           </section>
+
+          ${bufferEntries.length > 0 ? this._renderBufferTasksPanel(bufferEntries, selectedProjectId) : ''}
 
           <!-- SCENARIO 4: ADAPTIVE LOWER WORKSPACE -->
           ${this._renderLowerWorkspace({
-            activeSprint,
-            remainingPlanned,
-            backlogTasks,
-            completedSprints,
-            filteredTasks,
-            hasCompleted,
-            effectiveLowerTab,
-            quickTargetSprint,
-            avgDeliveryPct,
-            totalCompletedPts,
-            selectedProjectId
-          })}
+          activeSprint,
+          remainingPlanned,
+          backlogTasks,
+          completedSprints,
+          filteredTasks,
+          hasCompleted,
+          effectiveLowerTab,
+          quickTargetSprint,
+          avgDeliveryPct,
+          totalCompletedPts,
+          selectedProjectId
+        })}
         `}
       </div>
     `;
 
     this.attachListeners(container);
+  },
+
+  // ── BUFFER TASKS PANEL (2-DAY GRACE PERIOD AFTER SPRINT END) ──
+  _renderBufferTasksRowsHTML(entries, selectedProjectId = null) {
+    const esc = Utils.escapeHTML;
+    const matching = entries.filter(e => this._matchesQuery(e.task));
+    const distinctProjects = new Set(entries.map(e => e.task.projectId).filter(Boolean));
+    const showProjDot = !selectedProjectId && distinctProjects.size > 1;
+
+    if (matching.length === 0) {
+      return `
+        <div class="sp-empty-well is-compact">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <strong>No buffer tasks match "${esc(this.searchQuery)}"</strong>
+        </div>
+      `;
+    }
+
+    return matching.map(({ task, sprint, endsAtMs, remainingMs }) => {
+      const project = AppState.projects.find(p => p.id === task.projectId);
+      const pColor = (project && project.color) || 'var(--accent-primary)';
+      const isUrgent = remainingMs < 12 * 60 * 60 * 1000;
+      return `
+        <div class="sp-buffer-row" style="--row-proj-color:${pColor};" data-task-id="${esc(task.id)}">
+          <button type="button" class="sp-row-check" data-sprint-action="toggle-done" aria-pressed="false" aria-label="Mark as done" title="Mark done (keeps a warning mark on ${esc(sprint.name)})"></button>
+          <span class="planner-prio prio-${esc(task.priority)}" title="${esc(task.priority)} priority"><i class="${this._getPriorityIcon(task.priority)}"></i></span>
+          <span class="type-icon type-${esc(task.type || 'task')}"><i class="fa-solid ${this._getTypeIcon(task.type)}"></i></span>
+          <span class="sp-mono-key" data-sprint-action="open">${esc(task.key)}</span>
+          <span class="sp-row-title" data-sprint-action="open">${esc(task.title)}</span>
+          <div class="sp-row-meta">
+            ${showProjDot && project ? `<span class="sp-dot" style="background:${pColor};" title="${esc(project.name)}"></span>` : ''}
+            <span class="sp-buffer-countdown ${isUrgent ? 'is-urgent' : ''}" title="Buffer ends ${esc(new Date(endsAtMs).toLocaleString())}">
+              <i class="fa-regular fa-hourglass-half"></i>${esc(AppState.formatBufferRemaining(remainingMs))}
+            </span>
+            ${task.storyPoints > 0 ? `<span class="sp-pts-badge">${task.storyPoints} pts</span>` : ''}
+            ${StatusControl.pillHTML(task)}
+          </div>
+        </div>
+      `;
+    }).join('');
+  },
+
+  _renderBufferTasksPanel(entries, selectedProjectId = null) {
+    const esc = Utils.escapeHTML;
+    const totalPts = entries.reduce((sum, e) => sum + (Number(e.task.storyPoints) || 0), 0);
+    const soonest = entries[0];
+
+    return `
+      <section class="sp-panel sp-buffer-panel" aria-label="Buffer tasks">
+        <div class="sp-panel-head">
+          <div class="sp-panel-title-wrap">
+            <span class="sp-buffer-icon"><i class="fa-solid fa-triangle-exclamation"></i></span>
+            <h3>Buffer Tasks</h3>
+            <span class="sp-count-pill is-warning">${entries.length}</span>
+          </div>
+          <div class="sp-panel-head-right">
+            ${totalPts > 0 ? `<span class="sp-muted-meta">${totalPts} pts</span><span class="sp-sep-dot"></span>` : ''}
+            <span class="sp-muted-meta">Next expiry in <strong>${esc(AppState.formatBufferRemaining(soonest.remainingMs).replace(' left', ''))}</strong></span>
+          </div>
+        </div>
+        <p class="sp-buffer-hint">
+          Held for a 2-day grace period after sprint end. Complete them before the timer expires to keep an orange warning; unfinished items automatically move to the next sprint after 2 days.
+        </p>
+        <div class="sp-buffer-list" data-sp-refresh="buffer">
+          ${this._renderBufferTasksRowsHTML(entries, selectedProjectId)}
+        </div>
+      </section>
+    `;
   },
 
   _renderLowerWorkspace(ctx) {
@@ -2586,9 +2674,9 @@ const BacklogView = {
     return `
       <div class="sp-swimlanes">
         ${populatedLanes.map(lane => {
-          const pts = lane.items.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
-          const isCollapsed = lane.collapsible && this.doneLaneCollapsed;
-          return `
+      const pts = lane.items.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
+      const isCollapsed = lane.collapsible && this.doneLaneCollapsed;
+      return `
             <div class="sp-swimlane ${lane.id === 'done' ? 'is-done-lane' : ''} ${isCollapsed ? 'is-collapsed' : ''}" style="--lane-color: ${lane.accent};">
               <div class="sp-swimlane-head" ${lane.collapsible ? `data-toggle-done-lane="1" role="button" tabindex="0" aria-expanded="${!isCollapsed}"` : ''}>
                 <div class="sp-swimlane-title">
@@ -2604,7 +2692,7 @@ const BacklogView = {
               </div>
             </div>
           `;
-        }).join('')}
+    }).join('')}
 
         ${emptyLanes.length > 0 ? `
           <div class="sp-drag-status-dock" aria-hidden="true">
@@ -2629,11 +2717,11 @@ const BacklogView = {
     return `
       <div class="sp-project-matrix">
         ${groups.map(g => {
-          const pColor = g.project.color || 'var(--accent-primary)';
-          const grpDone = g.tasks.filter(t => t.status === 'done').length;
-          const grpPct = g.tasks.length ? Math.round((grpDone / g.tasks.length) * 100) : 0;
-          const grpPts = g.tasks.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
-          return `
+      const pColor = g.project.color || 'var(--accent-primary)';
+      const grpDone = g.tasks.filter(t => t.status === 'done').length;
+      const grpPct = g.tasks.length ? Math.round((grpDone / g.tasks.length) * 100) : 0;
+      const grpPts = g.tasks.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
+      return `
             <div class="sp-matrix-project-card" style="--proj-accent: ${pColor};">
               <div class="sp-matrix-project-head">
                 <div class="sp-matrix-project-id">
@@ -2652,7 +2740,7 @@ const BacklogView = {
               </div>
             </div>
           `;
-        }).join('')}
+    }).join('')}
       </div>
     `;
   },
@@ -2690,8 +2778,8 @@ const BacklogView = {
     return `
       <div class="sp-board-grid">
         ${columns.map(col => {
-          const colPts = col.items.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
-          return `
+      const colPts = col.items.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
+      return `
             <div class="sp-board-col" style="--col-accent: ${col.accent};">
               <div class="sp-board-col-head">
                 <div class="sp-board-col-title">
@@ -2703,12 +2791,12 @@ const BacklogView = {
               </div>
               <div class="sp-board-col-body" data-status-col="${col.id}" data-sprint-id="${esc(sprint.id)}">
                 ${col.items.length
-                  ? col.items.map(t => this.renderBoardMiniCard(t, sprint.id, opts)).join('')
-                  : `<div class="sp-board-col-empty">Drop items here</div>`}
+          ? col.items.map(t => this.renderBoardMiniCard(t, sprint.id, opts)).join('')
+          : `<div class="sp-board-col-empty">Drop items here</div>`}
               </div>
             </div>
           `;
-        }).join('')}
+    }).join('')}
       </div>
     `;
   },
@@ -3107,8 +3195,8 @@ const BacklogView = {
                   </span>
                 ` : ''}
                 ${freshSprint.autoSchedule === false && !(AppState.settings && AppState.settings.autoSprintSchedule === false)
-                  ? `<span class="sp-pill tone-neutral">Manual Schedule</span>`
-                  : ''}
+          ? `<span class="sp-pill tone-neutral">Manual Schedule</span>`
+          : ''}
               </div>
 
               <div class="sp-popup-schedule-row">
@@ -3253,11 +3341,11 @@ const BacklogView = {
             ` : showProjectGroups ? `
               <div class="sc-project-groups">
                 ${projGroups.map(group => {
-                  const p = group.project;
-                  const pColor = p.color || 'var(--accent-primary)';
-                  const grpPoints = group.tasks.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
-                  const grpDone = group.tasks.filter(t => t.status === 'done').length;
-                  return `
+            const p = group.project;
+            const pColor = p.color || 'var(--accent-primary)';
+            const grpPoints = group.tasks.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
+            const grpDone = group.tasks.filter(t => t.status === 'done').length;
+            return `
                     <div class="sc-project-group">
                       <div class="sc-project-group-header">
                         <div class="sc-project-group-left">
@@ -3272,7 +3360,7 @@ const BacklogView = {
                       </div>
                     </div>
                   `;
-                }).join('')}
+          }).join('')}
               </div>
             ` : `
               <div class="sc-project-group">
@@ -3762,8 +3850,8 @@ const BacklogView = {
       return `
         <div class="sc-project-groups">
           ${groups.map(group => {
-            const grpPts = group.tasks.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
-            return `
+        const grpPts = group.tasks.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
+        return `
               <div class="sc-project-group">
                 <div class="sc-project-group-header">
                   <div class="sc-project-group-left">
@@ -3778,7 +3866,7 @@ const BacklogView = {
                 </div>
               </div>
             `;
-          }).join('')}
+      }).join('')}
         </div>
       `;
     };
@@ -3874,8 +3962,8 @@ const BacklogView = {
             <h4>Delivered Work Items <span class="sp-count-pill is-success">${stats.completedTasks.length}</span></h4>
           </div>
           ${completedGroups.length
-            ? renderGroupList(completedGroups, false)
-            : '<div class="sc-empty-box">No completed work items recorded in this sprint.</div>'}
+        ? renderGroupList(completedGroups, false)
+        : '<div class="sc-empty-box">No completed work items recorded in this sprint.</div>'}
         </div>
 
         ${incompleteGroups.length ? `

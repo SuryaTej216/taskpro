@@ -308,11 +308,30 @@ const AppState = {
         if (Array.isArray(oldTask.failedSprintIds) && oldTask.failedSprintIds.includes(activeSprintId)) {
           updates.failedSprintIds = oldTask.failedSprintIds.filter(id => id !== activeSprintId);
         }
+      } else if (oldTask.bufferSprintId || oldTask.bufferTargetSprintId) {
+        const bufferSprint = oldTask.bufferSprintId ? this.sprints.find(s => s.id === oldTask.bufferSprintId) : null;
+        const targetId = this.resolveBufferTargetSprintId(oldTask, bufferSprint);
+        if (targetId) {
+          updates.sprintId = targetId;
+          updates.completedInSprintId = targetId;
+        }
+      }
+      if (oldTask.bufferSprintId || oldTask.bufferTargetSprintId || oldTask.bufferEndsAt) {
+        updates.bufferSprintId = null;
+        updates.bufferTargetSprintId = null;
+        updates.bufferEndsAt = null;
       }
       if (this.settings.soundEffects) Utils.playSound('success');
     } else if (updates.status && updates.status !== 'done' && oldTask.status === 'done') {
       updates.completedAt = null;
       updates.completedInSprintId = null;
+    }
+
+    // Clear buffer state if user manually assigns the task into a sprint
+    if (updates.sprintId && updates.sprintId !== oldTask.sprintId && (oldTask.bufferSprintId || oldTask.bufferTargetSprintId)) {
+      updates.bufferSprintId = null;
+      updates.bufferTargetSprintId = null;
+      updates.bufferEndsAt = null;
     }
 
     const updatedTask = {
@@ -933,6 +952,105 @@ const AppState = {
     return { startMs, endMs };
   },
 
+  // -------------------------------------------------------------
+  // SPRINT BUFFER (GRACE) PERIOD
+  // When a sprint completes, its unfinished tasks roll over as usual but enter a
+  // 2-day buffer. During the buffer the old sprint shows an orange warning instead
+  // of a red cross. Finishing the task inside the buffer keeps the warning mark
+  // permanently; missing the buffer turns it into the red cross.
+  // -------------------------------------------------------------
+  SPRINT_BUFFER_MS: 2 * 24 * 60 * 60 * 1000,
+
+  /** Buffer window { startMs, endMs } for a completed sprint, or null. */
+  getSprintBufferWindow(sprint) {
+    if (!sprint || sprint.status !== 'completed') return null;
+    let startMs = sprint.completedAt ? new Date(sprint.completedAt).getTime() : NaN;
+    if (isNaN(startMs)) startMs = this.getSprintWindowMs(sprint).endMs;
+    if (!startMs || isNaN(startMs)) return null;
+    return { startMs, endMs: startMs + this.SPRINT_BUFFER_MS };
+  },
+
+  isSprintInBuffer(sprint, nowMs = Date.now()) {
+    const win = this.getSprintBufferWindow(sprint);
+    return Boolean(win && nowMs < win.endMs);
+  },
+
+  /** True when the task was left unfinished at the end of the given sprint. */
+  wasTaskIncompleteInSprint(task, sprint) {
+    if (!task || !sprint) return false;
+    if (Array.isArray(task.failedSprintIds) && task.failedSprintIds.includes(sprint.id)) return true;
+    const snap = sprint.completionSnapshot;
+    return Boolean(snap && Array.isArray(snap.incompleteTaskIds) && snap.incompleteTaskIds.includes(task.id));
+  },
+
+  /**
+   * Outcome of a task relative to a completed sprint it missed:
+   * - 'buffer' : still pending and inside the 2-day buffer (orange warning)
+   * - 'late'   : completed inside the buffer (permanent orange warning mark)
+   * - 'failed' : buffer elapsed without completion (red cross)
+   */
+  getTaskSprintOutcome(task, sprint, nowMs = Date.now()) {
+    const win = this.getSprintBufferWindow(sprint);
+    if (!win) return 'failed';
+    if (task.status === 'done') {
+      const doneMs = task.completedAt ? new Date(task.completedAt).getTime() : NaN;
+      return !isNaN(doneMs) && doneMs <= win.endMs ? 'late' : 'failed';
+    }
+    if (task.status === 'cancelled') return 'failed';
+    return nowMs < win.endMs ? 'buffer' : 'failed';
+  },
+
+  /** Resolves the destination sprint for a buffered task once its 2-day buffer ends. */
+  resolveBufferTargetSprintId(task, sprint) {
+    const candidateIds = [
+      task && task.bufferTargetSprintId,
+      sprint && sprint.completionSnapshot && sprint.completionSnapshot.movedToSprintId
+    ].filter(Boolean);
+    for (const id of candidateIds) {
+      const sp = (this.sprints || []).find(s => s.id === id && s.status !== 'completed');
+      if (sp) return sp.id;
+    }
+    const active = (this.sprints || []).find(s => s.status === 'active');
+    if (active) return active.id;
+    const next = this.getNextScheduledSprint(sprint ? sprint.id : null);
+    return next ? next.id : null;
+  },
+
+  /**
+   * Pending tasks currently inside a sprint buffer period.
+   * @returns {Array<{ task, sprint, endsAtMs, remainingMs }>} soonest-expiring first
+   */
+  getBufferTasks(tasks = this.tasks, nowMs = Date.now()) {
+    const bufferSprints = (this.sprints || []).filter(s => this.isSprintInBuffer(s, nowMs));
+    if (bufferSprints.length === 0) return [];
+    const byTask = new Map();
+    (tasks || []).forEach(task => {
+      if (task.status === 'done' || task.status === 'cancelled') return;
+      bufferSprints.forEach(sprint => {
+        const inThisBuffer = task.bufferSprintId === sprint.id || this.wasTaskIncompleteInSprint(task, sprint);
+        if (!inThisBuffer) return;
+        const endsAtMs = this.getSprintBufferWindow(sprint).endMs;
+        const prev = byTask.get(task.id);
+        // Keep the most recent missed sprint per task
+        if (!prev || endsAtMs > prev.endsAtMs) {
+          byTask.set(task.id, { task, sprint, endsAtMs, remainingMs: Math.max(0, endsAtMs - nowMs) });
+        }
+      });
+    });
+    return [...byTask.values()].sort((a, b) => a.endsAtMs - b.endsAtMs);
+  },
+
+  /** "1d 4h left", "3h 20m left", "12m left" */
+  formatBufferRemaining(ms) {
+    const totalMins = Math.max(0, Math.ceil(ms / 60000));
+    const d = Math.floor(totalMins / 1440);
+    const h = Math.floor((totalMins % 1440) / 60);
+    const m = totalMins % 60;
+    if (d > 0) return `${d}d ${h}h left`;
+    if (h > 0) return `${h}h ${m}m left`;
+    return `${m}m left`;
+  },
+
   /**
    * Finds the next chronologically scheduled ('planned') sprint after the given sprint.
    */
@@ -1116,6 +1234,7 @@ const AppState = {
 
         sprint.status = 'completed';
         sprint.completedAt = now;
+        sprint.bufferExpiredHandled = false;
         sprint.completionSnapshot = {
           completedAt: now,
           committedTaskIds: sprintTasks.map(t => t.id),
@@ -1140,14 +1259,18 @@ const AppState = {
           }
         });
 
-        // Record failed sprint once only on incomplete tasks and move them to next sprint or backlog
+        // Hold incomplete tasks in the 2-day buffer (they move to the next sprint once the buffer expires)
+        const bufferEndsAt = new Date(Date.now() + this.SPRINT_BUFFER_MS).toISOString();
         incomplete.forEach(t => {
           const existingFailed = Array.isArray(t.failedSprintIds) ? [...t.failedSprintIds] : [];
           if (!existingFailed.includes(sprintId)) {
             existingFailed.push(sprintId);
           }
           t.failedSprintIds = existingFailed;
-          t.sprintId = resolvedNextId || null;
+          t.sprintId = null;
+          t.bufferSprintId = sprintId;
+          t.bufferTargetSprintId = resolvedNextId || null;
+          t.bufferEndsAt = bufferEndsAt;
         });
 
         // Auto-activate the next sprint if requested or if its start window has arrived
@@ -1172,7 +1295,9 @@ const AppState = {
 
         const targetSprint = resolvedNextId ? this.sprints.find(s => s.id === resolvedNextId) : null;
         if (incomplete.length > 0 && targetSprint) {
-          Toast.success(`Completed "${sprint.name}" · Auto-moved ${incomplete.length} pending item(s) to "${targetSprint.name}"${autoStartedNext ? ' (Now Active)' : ''}!`);
+          Toast.success(`Completed "${sprint.name}" · ${incomplete.length} pending item(s) placed in 2-day Buffer (moves to "${targetSprint.name}" after buffer)${autoStartedNext ? ' · Next sprint active' : ''}!`);
+        } else if (incomplete.length > 0) {
+          Toast.success(`Completed "${sprint.name}" · ${incomplete.length} pending item(s) placed in 2-day Buffer!`);
         } else {
           Toast.success(`Completed sprint "${sprint.name}"!`);
         }

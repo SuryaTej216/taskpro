@@ -3356,3 +3356,122 @@
     animation: none;
   }
 }
+
+/* -------------------------------------------------------------------------
+   BUFFER TASKS PANEL — 2-day grace period after sprint end
+   ------------------------------------------------------------------------- */
+.sp-buffer-panel {
+  border-color: var(--sp-warning-border);
+  border-left: 3px solid var(--sp-warning-dot);
+}
+
+.sp-buffer-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--sap-radius-sm, 4px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--sp-warning-dot);
+  background: var(--sp-warning-bg);
+}
+
+.sp-count-pill.is-warning {
+  background: var(--sp-warning-bg);
+  color: var(--sp-warning);
+  font-weight: 600;
+}
+
+.sp-buffer-hint {
+  margin: -0.35rem 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.sp-buffer-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sap-radius-md, 8px);
+  overflow: hidden;
+}
+
+.sp-buffer-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--sp-border);
+  background: var(--sp-surface);
+  transition: background-color 130ms ease;
+}
+
+.sp-buffer-row:last-child {
+  border-bottom: none;
+}
+
+.sp-buffer-row:hover {
+  background: var(--sp-surface-hover);
+}
+
+.sp-buffer-from,
+.sp-buffer-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--sap-radius-sm, 4px);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sp-buffer-from {
+  color: var(--text-secondary);
+  background: var(--sap-band, var(--bg-surface-elevated));
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-buffer-from > .fa-triangle-exclamation {
+  color: var(--sp-warning-dot);
+}
+
+.sp-buffer-arrow {
+  font-size: 9px;
+  opacity: 0.6;
+}
+
+.sp-buffer-countdown {
+  color: var(--sp-warning);
+  background: var(--sp-warning-bg);
+  border: 1px solid var(--sp-warning-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-buffer-countdown.is-urgent {
+  color: var(--sp-danger, #da3633);
+  background: rgba(248, 81, 73, 0.08);
+  border-color: rgba(248, 81, 73, 0.32);
+}
+
+.sp-buffer-countdown.is-inline {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+
+@media (max-width: 767px) {
+  .sp-buffer-row {
+    flex-wrap: wrap;
+  }
+  .sp-buffer-row .sp-row-meta {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+}

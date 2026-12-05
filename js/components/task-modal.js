@@ -932,14 +932,20 @@ const TaskModal = {
 
     // 2. Sync inspector status dropdown
     const statusSelect = document.getElementById('detail-task-status');
-    if (statusSelect && statusSelect.value !== task.status) {
-      statusSelect.value = task.status;
+    if (statusSelect) {
+      if (statusSelect.value !== task.status) statusSelect.value = task.status;
+      if (typeof DropdownUI !== 'undefined' && typeof DropdownUI.sync === 'function') {
+        DropdownUI.sync(statusSelect);
+      }
     }
 
     // 3. Sync inspector priority dropdown
     const prioritySelect = document.getElementById('detail-task-priority');
-    if (prioritySelect && prioritySelect.value !== task.priority) {
-      prioritySelect.value = task.priority;
+    if (prioritySelect) {
+      if (prioritySelect.value !== task.priority) prioritySelect.value = task.priority;
+      if (typeof DropdownUI !== 'undefined' && typeof DropdownUI.sync === 'function') {
+        DropdownUI.sync(prioritySelect);
+      }
     }
 
     // 4. Sync task title input if not currently focused
@@ -962,6 +968,8 @@ const TaskModal = {
   /**
    * Computes the ordered Sprint Lifecycle Blocks for a task:
    * - Failed sprints (red cross): completed sprints where the task was not completed, piled up once only per sprint
+   * - Buffer sprints (orange warning): missed sprint still inside its 2-day buffer period
+   * - Late sprints (orange warning): missed sprint, but the task was finished within the buffer period
    * - Active sprint (blue): current active/planned sprint when the task is not yet done
    * - Completed sprint (green tick): sprint in which the task was completed (status === 'done')
    */
@@ -1044,19 +1052,38 @@ const TaskModal = {
       .filter(Boolean)
       .sort((a, b) => new Date(b.startDate || 0) - new Date(a.startDate || 0));
 
-    // Active or Completed (Success) on top, Failed sprints piled at the bottom
+    const nowMs = Date.now();
+    const missed = failedSprints.map(s => {
+      const state = typeof AppState.getTaskSprintOutcome === 'function'
+        ? AppState.getTaskSprintOutcome(task, s, nowMs)
+        : 'failed';
+      const win = typeof AppState.getSprintBufferWindow === 'function' ? AppState.getSprintBufferWindow(s) : null;
+      return { sprint: s, state, bufferEndsAtMs: win ? win.endMs : null };
+    });
+    const isInBuffer = missed.some(b => b.state === 'buffer');
+    // Active or Completed (Success) on top, then buffer/late warnings, failed sprints piled at the bottom
     const blocks = [];
     if (completedSprint) {
       blocks.push({ sprint: completedSprint, state: 'completed' });
     }
-    if (activeSprint) {
+    if (activeSprint && !isInBuffer) {
       blocks.push({ sprint: activeSprint, state: 'active' });
     }
-    failedSprints.forEach(s => {
-      blocks.push({ sprint: s, state: 'failed' });
-    });
+    const rank = { buffer: 0, late: 1, failed: 2 };
+    missed
+      .sort((a, b) => rank[a.state] - rank[b.state])
+      .forEach(b => blocks.push(b));
 
     return blocks;
+  },
+
+  getSprintWarningTitle(block) {
+    const name = block.sprint.name;
+    const ends = block.bufferEndsAtMs ? new Date(block.bufferEndsAtMs).toLocaleString() : '';
+    if (block.state === 'buffer') {
+      return `Not completed in ${name}. 2-day buffer active until ${ends} - finish it before then to avoid a missed sprint.`;
+    }
+    return `Not completed in ${name}, but finished within the 2-day buffer period.`;
   },
 
   renderTitleSprintPillsHTML(task) {
@@ -1076,6 +1103,14 @@ const TaskModal = {
         return `
           <span class="tsb-inline-pill is-active" title="Active in ${Utils.escapeHTML(s.name)}">
             <span class="tsb-inline-icon"><i class="fa-solid fa-bolt"></i></span>
+            <span>${Utils.escapeHTML(s.name)}</span>
+          </span>
+        `;
+      }
+      if (b.state === 'buffer' || b.state === 'late') {
+        return `
+          <span class="tsb-inline-pill is-${b.state}" title="${Utils.escapeHTML(this.getSprintWarningTitle(b))}">
+            <span class="tsb-inline-icon"><i class="fa-solid fa-triangle-exclamation"></i></span>
             <span>${Utils.escapeHTML(s.name)}</span>
           </span>
         `;
@@ -1120,6 +1155,19 @@ const TaskModal = {
               <div class="task-sprint-block is-active" title="Active in ${esc(s.name)}">
                 <span class="tsb-active-dot"></span>
                 <span class="tsb-sprint-name">${esc(s.name)}</span>
+              </div>
+            `;
+          }
+
+          if (item.state === 'buffer' || item.state === 'late') {
+            const tag = item.state === 'buffer'
+              ? `Buffer · ${AppState.formatBufferRemaining(item.bufferEndsAtMs - Date.now())}`
+              : 'Done in buffer';
+            return `
+              <div class="task-sprint-block is-${item.state}" title="${esc(this.getSprintWarningTitle(item))}">
+                <i class="fa-solid fa-triangle-exclamation tsb-icon"></i>
+                <span class="tsb-sprint-name">${esc(s.name)}</span>
+                <span class="tsb-buffer-tag">${esc(tag)}</span>
               </div>
             `;
           }

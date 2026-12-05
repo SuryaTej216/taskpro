@@ -10856,3 +10856,47 @@
 [data-theme="dark"] .tsb-inline-pill.is-failed {
   color: #f85149;
 }
+
+/* Buffer Sprint — orange warning (pending inside the 2-day buffer) */
+.task-sprint-block.is-buffer,
+.task-sprint-block.is-late {
+  background: rgba(217, 119, 6, 0.1);
+  border-color: rgba(217, 119, 6, 0.38);
+  color: #b45309;
+}
+
+[data-theme="dark"] .task-sprint-block.is-buffer,
+[data-theme="dark"] .task-sprint-block.is-late {
+  color: #f5a623;
+}
+
+/* Done in buffer — permanent warning mark, dashed to distinguish from live buffer */
+.task-sprint-block.is-late {
+  border-style: dashed;
+}
+
+.tsb-buffer-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(217, 119, 6, 0.14);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tsb-inline-pill.is-buffer,
+.tsb-inline-pill.is-late {
+  background: rgba(217, 119, 6, 0.1);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.38);
+}
+
+.tsb-inline-pill.is-late {
+  border-style: dashed;
+}
+
+[data-theme="dark"] .tsb-inline-pill.is-buffer,
+[data-theme="dark"] .tsb-inline-pill.is-late {
+  color: #f5a623;
+}

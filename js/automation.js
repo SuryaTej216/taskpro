@@ -26,6 +26,89 @@ const Automations = {
   },
 
   /**
+   * Detects completed sprints whose 2-day buffer period has just elapsed.
+   * Pending carried-over tasks flip from the orange warning to the red cross,
+   * so views are refreshed and the user is notified once per sprint.
+   */
+  checkSprintBufferExpiry() {
+    if (typeof AppState.getSprintBufferWindow !== 'function') return;
+    const nowMs = Date.now();
+    let sprintsChanged = false;
+    let tasksChanged = false;
+
+    AppState.sprints.forEach(sprint => {
+      if (sprint.status !== 'completed') return;
+      const win = AppState.getSprintBufferWindow(sprint);
+      if (!win || nowMs < win.endMs) return;
+
+      // Move any pending tasks still held in this sprint's buffer into the next sprint
+      const heldTasks = (AppState.tasks || []).filter(t =>
+        t.status !== 'done' &&
+        t.status !== 'cancelled' &&
+        (t.bufferSprintId === sprint.id || (!t.sprintId && AppState.wasTaskIncompleteInSprint(t, sprint)))
+      );
+
+      let movedCount = 0;
+      let lastTargetName = null;
+      heldTasks.forEach(t => {
+        const targetId = AppState.resolveBufferTargetSprintId(t, sprint);
+        const targetSprint = targetId ? AppState.sprints.find(s => s.id === targetId) : null;
+        if (targetId) {
+          t.sprintId = targetId;
+          if (t.status === 'backlog') t.status = 'todo';
+          lastTargetName = targetSprint ? targetSprint.name : null;
+        }
+        t.bufferSprintId = null;
+        t.bufferTargetSprintId = null;
+        t.bufferEndsAt = null;
+        t.updatedAt = new Date().toISOString();
+        movedCount++;
+        tasksChanged = true;
+        if (typeof AppState.addActivityLog === 'function') {
+          AppState.addActivityLog(
+            t.id,
+            'sprint_changed',
+            targetSprint ? `Moved to ${targetSprint.name} (2-day buffer expired)` : 'Moved to Backlog (2-day buffer expired)'
+          );
+        }
+      });
+
+      if (!sprint.bufferExpiredHandled) {
+        sprint.bufferExpiredHandled = true;
+        sprintsChanged = true;
+
+        const missed = (AppState.tasks || []).filter(t =>
+          t.status !== 'done' && t.status !== 'cancelled' && AppState.wasTaskIncompleteInSprint(t, sprint)
+        );
+        // Only notify for buffers that expired recently (skip stale history on first load)
+        if ((movedCount > 0 || missed.length > 0) && nowMs - win.endMs < 60 * 60 * 1000 && typeof Notifications !== 'undefined' && Notifications.addNotification) {
+          const count = movedCount || missed.length;
+          Notifications.addNotification({
+            title: 'Sprint Buffer Expired',
+            message: lastTargetName
+              ? `The 2-day buffer for "${sprint.name}" ended. ${count} pending item(s) moved to "${lastTargetName}".`
+              : `The 2-day buffer for "${sprint.name}" ended. ${count} item(s) are now marked as missed.`,
+            type: 'warning'
+          });
+        }
+      }
+    });
+
+    if (tasksChanged) {
+      StorageService.set(StorageService.KEYS.TASKS, AppState.tasks);
+    }
+    if (sprintsChanged) {
+      StorageService.set(StorageService.KEYS.SPRINTS, AppState.sprints);
+    }
+    if (tasksChanged) {
+      AppState.emit('tasks:changed', { action: 'bulk_update' });
+    }
+    if (sprintsChanged) {
+      AppState.emit('sprints:changed', { action: 'buffer_expired' });
+    }
+  },
+
+  /**
    * Evaluates all active & planned sprints against current wall-clock time.
    * - Automatically completes any active sprint whose endDate window has elapsed:
    *   - If a next planned sprint exists, all pending (status !== 'done') tasks automatically move to it,
@@ -35,6 +118,7 @@ const Automations = {
    */
   checkSprintSchedule() {
     if (!AppState || !Array.isArray(AppState.sprints)) return;
+    this.checkSprintBufferExpiry();
     if (AppState.settings && AppState.settings.autoSprintSchedule === false) return;
 
     const nowMs = Date.now();
@@ -104,9 +188,6 @@ const Automations = {
    */
   onTaskUpdated(updatedTask, oldTask) {
     const isParentRollupUpdate = this._parentRollupUpdates.has(updatedTask.id);
-    if (!isParentRollupUpdate && !updatedTask.parentId && AppState.tasks.some(t => t.parentId === updatedTask.id)) {
-      this.updateParentProgress(updatedTask.id);
-    }
     const currentTask = AppState.tasks.find(t => t.id === updatedTask.id) || updatedTask;
 
     // 1. Recurring task generation on completion
@@ -326,7 +407,6 @@ const Automations = {
     taskIds.forEach(taskId => {
       const task = AppState.tasks.find(t => t.id === taskId);
       if (task && task.parentId) parentIds.add(task.parentId);
-      if (AppState.tasks.some(t => t.parentId === taskId)) parentIds.add(taskId);
     });
     parentIds.forEach(parentId => this.updateParentProgress(parentId));
   },
