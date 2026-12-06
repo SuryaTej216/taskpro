@@ -3038,6 +3038,7 @@ const BacklogView = {
             <span class="sp-metric-chip is-done"><strong>${stats.completedCount}/${stats.committedCount}</strong> delivered</span>
             ${stats.committedPoints > 0 ? `<span class="sp-metric-chip is-pts"><strong>${stats.completedPoints}/${stats.committedPoints}</strong> pts</span>` : ''}
             ${stats.totalTracked > 0 ? `<span class="sp-metric-chip"><i class="fa-regular fa-clock"></i> ${Utils.formatMinutes(stats.totalTracked)}</span>` : ''}
+            ${stats.bufferCompletedCount > 0 ? `<span class="sp-pill tone-warning" title="Completed within the 2-day buffer period"><i class="fa-solid fa-triangle-exclamation"></i> ${stats.bufferCompletedCount} in buffer</span>` : ''}
             ${stats.incompleteCount > 0 ? `<span class="sp-pill tone-warning">${stats.incompleteCount} rolled over</span>` : ''}
           </div>
 
@@ -3679,11 +3680,48 @@ const BacklogView = {
       });
     }
 
+    // Also include tasks completed during this sprint (including prior-sprint buffer completions)
+    (AppState.tasks || []).forEach(t => {
+      if (t.completedInSprintId === sprint.id && !taskMap.has(t.id)) {
+        if (!AppState.selectedProjectId || t.projectId === AppState.selectedProjectId) {
+          taskMap.set(t.id, t);
+        }
+      }
+    });
+
     const allTasks = [...taskMap.values()].sort((a, b) => this._sortByItemId(a, b));
     const rolledOverIdSet = new Set(snap && Array.isArray(snap.incompleteTaskIds) ? snap.incompleteTaskIds : []);
 
-    const completedTasks = allTasks.filter(t => !rolledOverIdSet.has(t.id) && (t.status === 'done' || (t.sprintId === sprint.id && t.status === 'done')));
-    const incompleteTasks = allTasks.filter(t => rolledOverIdSet.has(t.id) || (t.sprintId === sprint.id && t.status !== 'done'));
+    // Tasks missed at sprint end, but completed inside THIS sprint's 2-day buffer
+    const bufferCompletedIds = new Set();
+    allTasks.forEach(t => {
+      if (
+        rolledOverIdSet.has(t.id) &&
+        typeof AppState.getTaskSprintOutcome === 'function' &&
+        AppState.getTaskSprintOutcome(t, sprint) === 'late'
+      ) {
+        bufferCompletedIds.add(t.id);
+      }
+    });
+
+    // Tasks completed in THIS sprint that originated from a previous sprint's 2-day buffer
+    const bufferCarryInMap = new Map();
+    const otherCompletedSprints = (AppState.sprints || []).filter(s => s.status === 'completed' && s.id !== sprint.id);
+    allTasks.forEach(t => {
+      if (rolledOverIdSet.has(t.id) || t.status !== 'done') return;
+      if (typeof AppState.wasTaskIncompleteInSprint !== 'function' || typeof AppState.getTaskSprintOutcome !== 'function') return;
+      const origin = otherCompletedSprints.find(s =>
+        AppState.wasTaskIncompleteInSprint(t, s) && AppState.getTaskSprintOutcome(t, s) === 'late'
+      );
+      if (origin) bufferCarryInMap.set(t.id, origin);
+    });
+
+    const isDelivered = (t) =>
+      bufferCompletedIds.has(t.id) ||
+      (!rolledOverIdSet.has(t.id) && (t.status === 'done' || (t.sprintId === sprint.id && t.status === 'done')));
+
+    const completedTasks = allTasks.filter(isDelivered);
+    const incompleteTasks = allTasks.filter(t => !isDelivered(t) && (rolledOverIdSet.has(t.id) || (t.sprintId === sprint.id && t.status !== 'done')));
 
     const committedCount = snap && !AppState.selectedProjectId ? Math.max(snap.committedCount || 0, allTasks.length) : allTasks.length;
     const completedCount = completedTasks.length;
@@ -3710,7 +3748,7 @@ const BacklogView = {
 
     const projGroups = this._groupTasksByProject(allTasks);
     const projectBreakdown = projGroups.map(g => {
-      const doneInProj = g.tasks.filter(t => !rolledOverIdSet.has(t.id) && t.status === 'done');
+      const doneInProj = g.tasks.filter(isDelivered);
       const ptsTotal = g.tasks.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
       const ptsDone = doneInProj.reduce((s, t) => s + (Number(t.storyPoints) || 0), 0);
       const tracked = g.tasks.reduce((s, t) => s + (Number(t.trackedTime) || 0), 0);
@@ -3729,6 +3767,10 @@ const BacklogView = {
       allTasks,
       completedTasks,
       incompleteTasks,
+      bufferCompletedIds,
+      bufferCompletedCount: bufferCompletedIds.size,
+      bufferCarryInMap,
+      bufferCarryInCount: bufferCarryInMap.size,
       committedCount,
       completedCount,
       incompleteCount,
@@ -3746,7 +3788,7 @@ const BacklogView = {
     };
   },
 
-  _renderCompletedSprintTaskRow(task, isRolledOver = false) {
+  _renderCompletedSprintTaskRow(task, isRolledOver = false, meta = {}) {
     const esc = Utils.escapeHTML;
     const typeIcon = this._getTypeIcon(task.type);
     const priorityIcon = this._getPriorityIcon(task.priority);
@@ -3754,6 +3796,18 @@ const BacklogView = {
     const subtasks = AppState.tasks.filter(item => item.parentId === task.id);
     const completedSubtasks = subtasks.filter(item => item.status === 'done').length;
     const currentSprint = task.sprintId ? AppState.sprints.find(s => s.id === task.sprintId) : null;
+
+    let bufferBadgeHTML = '';
+    if (meta.isBufferDoneInThisSprint) {
+      bufferBadgeHTML = `<span class="sp-pill tone-warning" title="Completed within the 2-day buffer period"><i class="fa-solid fa-triangle-exclamation"></i> Done in buffer</span>`;
+    } else if (meta.originBufferSprint) {
+      bufferBadgeHTML = `<span class="sp-pill tone-warning" title="Completed during ${esc(meta.originBufferSprint.name)}'s 2-day buffer"><i class="fa-solid fa-triangle-exclamation"></i> Buffer · ${esc(meta.originBufferSprint.name)}</span>`;
+    } else if (isRolledOver) {
+      const inLiveBuffer = meta.sprint && typeof AppState.getTaskSprintOutcome === 'function' && AppState.getTaskSprintOutcome(task, meta.sprint) === 'buffer';
+      bufferBadgeHTML = inLiveBuffer
+        ? `<span class="sp-pill tone-warning" title="Currently in the 2-day buffer period"><i class="fa-solid fa-triangle-exclamation"></i> In buffer</span>`
+        : `<span class="sp-pill tone-warning">${currentSprint ? `In ${esc(currentSprint.name)}` : 'In Backlog'}</span>`;
+    }
 
     return `
       <div class="sc-task-row ${task.status === 'done' ? 'is-done' : ''}" data-completed-task-open="${esc(task.id)}" title="Open ${esc(task.key)}">
@@ -3766,7 +3820,7 @@ const BacklogView = {
           ${subtasks.length ? `<span class="sp-chip"><i class="fa-solid fa-network-wired"></i> ${completedSubtasks}/${subtasks.length}</span>` : ''}
           ${task.trackedTime > 0 || task.estimate > 0 ? `<span class="sp-chip">${Utils.formatMinutes(task.trackedTime || 0)}${task.estimate ? ` / ${Utils.formatMinutes(task.estimate)}` : ''}</span>` : ''}
           ${task.storyPoints > 0 ? `<span class="sp-pts-badge">${task.storyPoints} pts</span>` : ''}
-          ${isRolledOver ? `<span class="sp-pill tone-warning">${currentSprint ? `In ${esc(currentSprint.name)}` : 'In Backlog'}</span>` : ''}
+          ${bufferBadgeHTML}
           ${typeof StatusControl !== 'undefined' ? StatusControl.pillHTML(task) : `<span class="sp-pill tone-neutral">${esc(task.status)}</span>`}
         </div>
       </div>
@@ -3792,13 +3846,20 @@ const BacklogView = {
     const multiProject = stats.projectBreakdown.length > 1;
 
     // Scenario-adaptive retrospective KPIs (omit zero-signal metrics)
+    const deliveredSubParts = [];
+    if (stats.bufferCompletedCount > 0) deliveredSubParts.push(`${stats.bufferCompletedCount} done in buffer`);
+    if (stats.bufferCarryInCount > 0) deliveredSubParts.push(`${stats.bufferCarryInCount} from prior buffer`);
+    if (stats.incompleteCount > 0) {
+      deliveredSubParts.push(`${stats.incompleteCount} rolled over ${stats.movedToSprint ? `to ${stats.movedToSprint.name}` : 'to backlog'}`);
+    } else if (deliveredSubParts.length === 0) {
+      deliveredSubParts.push('100% of scope delivered');
+    }
+
     const reportKpis = [
       {
         label: 'Items Delivered',
         value: `${stats.completedCount}<small>/${stats.committedCount}</small>`,
-        sub: stats.incompleteCount > 0
-          ? `${stats.incompleteCount} rolled over ${stats.movedToSprint ? `to ${stats.movedToSprint.name}` : 'to backlog'}`
-          : '100% of scope delivered'
+        sub: deliveredSubParts.join(' · ')
       }
     ];
     if (stats.committedPoints > 0) {
@@ -3837,12 +3898,18 @@ const BacklogView = {
         ? 'var(--sp-warning-dot)'
         : 'var(--sp-brand)';
 
+    const renderRow = (t, isRolledOver) => this._renderCompletedSprintTaskRow(t, isRolledOver, {
+      sprint,
+      isBufferDoneInThisSprint: !isRolledOver && stats.bufferCompletedIds.has(t.id),
+      originBufferSprint: !isRolledOver ? (stats.bufferCarryInMap.get(t.id) || null) : null
+    });
+
     const renderGroupList = (groups, isRolledOver) => {
       if (groups.length === 1) {
         return `
           <div class="sc-project-group">
             <div class="sc-task-list">
-              ${groups[0].tasks.map(t => this._renderCompletedSprintTaskRow(t, isRolledOver)).join('')}
+              ${groups[0].tasks.map(t => renderRow(t, isRolledOver)).join('')}
             </div>
           </div>
         `;
@@ -3862,7 +3929,7 @@ const BacklogView = {
                   <span class="sc-proj-meta">${group.tasks.length} item${group.tasks.length === 1 ? '' : 's'}${grpPts > 0 ? ` · ${grpPts} pts` : ''}</span>
                 </div>
                 <div class="sc-task-list">
-                  ${group.tasks.map(t => this._renderCompletedSprintTaskRow(t, isRolledOver)).join('')}
+                  ${group.tasks.map(t => renderRow(t, isRolledOver)).join('')}
                 </div>
               </div>
             `;

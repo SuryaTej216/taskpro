@@ -474,6 +474,18 @@ const AppState = {
           if (Array.isArray(updated.failedSprintIds)) {
             updated.failedSprintIds = updated.failedSprintIds.filter(id => id !== activeSprintId);
           }
+        } else if (t.bufferSprintId || t.bufferTargetSprintId) {
+          const bufferSprint = t.bufferSprintId ? this.sprints.find(s => s.id === t.bufferSprintId) : null;
+          const targetId = this.resolveBufferTargetSprintId(t, bufferSprint);
+          if (targetId) {
+            updated.sprintId = targetId;
+            updated.completedInSprintId = targetId;
+          }
+        }
+        if (t.bufferSprintId || t.bufferTargetSprintId || t.bufferEndsAt) {
+          updated.bufferSprintId = null;
+          updated.bufferTargetSprintId = null;
+          updated.bufferEndsAt = null;
         }
       } else if (updates.status && updates.status !== 'done' && t.status === 'done') {
         updated.completedAt = null;
