@@ -1152,8 +1152,8 @@ const BacklogView = {
   },
 
   /**
-   * Stack Multiple Sprints Modal:
-   * Allows stacking N sprints back-to-back in a constant time interval with custom names & goals.
+   * Plan Upcoming Sprints (Stack Sprints) Modal:
+   * A friendly, step-by-step way to line up several back-to-back sprints at a fixed length.
    */
   openStackSprintsModal(options = {}) {
     const esc = Utils.escapeHTML;
@@ -1172,89 +1172,126 @@ const BacklogView = {
 
     const baseNum = (AppState.sprints || []).length + 1;
     let stackItems = [
-      { name: `Sprint ${baseNum} — Foundation & Architecture`, goal: 'Core infrastructure and high-priority deliverables' },
-      { name: `Sprint ${baseNum + 1} — Feature Execution`, goal: 'Primary user-facing workflows and integration' },
-      { name: `Sprint ${baseNum + 2} — Hardening & Release`, goal: 'Verification, performance tuning, and release prep' }
+      { name: `Sprint ${baseNum} — Foundation`, goal: 'Set up the core pieces and tackle top-priority work' },
+      { name: `Sprint ${baseNum + 1} — Build Features`, goal: 'Deliver the main features users will see' },
+      { name: `Sprint ${baseNum + 2} — Polish & Release`, goal: 'Test, fix bugs and get ready to ship' }
+    ];
+
+    const lengthOptions = [
+      { days: 7, label: '1 week', hint: 'Fast feedback' },
+      { days: 14, label: '2 weeks', hint: 'Most popular' },
+      { days: 21, label: '3 weeks', hint: 'Bigger goals' },
+      { days: 28, label: '4 weeks', hint: 'Monthly rhythm' }
     ];
 
     const modalBody = `
-      <div class="sp-stack-modal" id="sp-stack-modal-root">
+      <div class="sp-stack-modal sps-v2" id="sp-stack-modal-root">
         ${completeSprintIdAfterStack ? `
-          <div class="sp-autorollover-banner">
-            <i class="fa-solid fa-layer-group"></i>
+          <div class="sps-callout is-info">
+            <i class="fa-solid fa-circle-info"></i>
             <div>
-              <strong>Stack &amp; Rollover Active</strong>
-              <span>Creating this stack will close the current sprint and move open items into the first stacked cycle.</span>
+              <strong>Your current sprint will be closed</strong>
+              <span>Anything not finished yet will move into the first new sprint below, so nothing gets lost.</span>
             </div>
           </div>
         ` : `
-          <p class="sp-modal-intro">
-            Generate a continuous chain of back-to-back sprints at a fixed cadence with custom names and objectives.
+          <p class="sps-intro">
+            Line up your next few sprints in one go. Choose how long each sprint lasts and when to begin —
+            we'll work out all the dates for you.
           </p>
         `}
 
-        <div class="sp-stack-config-grid">
-          <div class="form-group">
-            <label class="form-label" for="stack-interval-days">Cadence (Days)</label>
-            <div class="sp-interval-control-row">
-              <input type="number" id="stack-interval-days" class="form-input" value="14" min="1" max="365">
-              <div class="sp-interval-presets" role="group" aria-label="Interval presets">
-                <button type="button" class="sp-preset-chip" data-interval-preset="7">7d</button>
-                <button type="button" class="sp-preset-chip is-active" data-interval-preset="14">14d</button>
-                <button type="button" class="sp-preset-chip" data-interval-preset="21">21d</button>
-                <button type="button" class="sp-preset-chip" data-interval-preset="28">28d</button>
-              </div>
+        <section class="sps-step">
+          <header class="sps-step-head">
+            <span class="sps-step-num">1</span>
+            <div>
+              <h5>How long should each sprint last?</h5>
+              <p>Every sprint in this plan will have the same length.</p>
             </div>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="stack-anchor-start">First Start Date</label>
-            <input type="date" id="stack-anchor-start" class="form-input" value="${Utils.toDateInputValue(anchorDate)}">
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="stack-project">Project Scope</label>
-            <select id="stack-project" class="form-select">
-              <option value="__all_projects__" ${defaultProj === '__all_projects__' ? 'selected' : ''}>All Projects</option>
-              ${AppState.projects.map(p => `<option value="${esc(p.id)}" ${p.id === defaultProj ? 'selected' : ''}>${esc(p.name)} (${esc(p.key)})</option>`).join('')}
-            </select>
-          </div>
-        </div>
-
-        <div class="sp-stack-list-header">
-          <div class="sp-stack-list-title">
-            <i class="fa-solid fa-timeline"></i>
-            <span>Cycle Queue</span>
-            <span class="sp-count-pill" id="stack-count-badge">${stackItems.length}</span>
-          </div>
-          <div class="sp-stack-list-actions">
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-stack-row">
-              <i class="fa-solid fa-plus"></i> Add Cycle
+          </header>
+          <div class="sps-length-grid" role="radiogroup" aria-label="Sprint length">
+            ${lengthOptions.map(o => `
+              <button type="button" class="sps-length-card ${o.days === 14 ? 'is-active' : ''}" role="radio"
+                aria-checked="${o.days === 14 ? 'true' : 'false'}" data-interval-preset="${o.days}">
+                <strong>${o.label}</strong>
+                <span>${o.hint}</span>
+              </button>
+            `).join('')}
+            <button type="button" class="sps-length-card" role="radio" aria-checked="false" data-interval-preset="custom">
+              <strong>Custom</strong>
+              <span>Pick the days</span>
             </button>
           </div>
-        </div>
+          <div class="sps-custom-length" id="stack-custom-length" hidden>
+            <label for="stack-interval-days">Each sprint lasts</label>
+            <input type="number" id="stack-interval-days" class="form-input" value="14" min="1" max="365">
+            <span>days</span>
+          </div>
+        </section>
 
-        <div id="stack-sprints-rows" class="sp-stack-rows-container"></div>
+        <section class="sps-step">
+          <header class="sps-step-head">
+            <span class="sps-step-num">2</span>
+            <div>
+              <h5>When and for which project?</h5>
+              <p>The next sprint starts the day after the previous one ends.</p>
+            </div>
+          </header>
+          <div class="sps-field-grid">
+            <div class="form-group">
+              <label class="form-label" for="stack-anchor-start"><i class="fa-regular fa-calendar"></i> First sprint starts on</label>
+              <input type="date" id="stack-anchor-start" class="form-input" value="${Utils.toDateInputValue(anchorDate)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="stack-project"><i class="fa-regular fa-folder"></i> Project</label>
+              <select id="stack-project" class="form-select">
+                <option value="__all_projects__" ${defaultProj === '__all_projects__' ? 'selected' : ''}>All projects</option>
+                ${AppState.projects.map(p => `<option value="${esc(p.id)}" ${p.id === defaultProj ? 'selected' : ''}>${esc(p.name)} (${esc(p.key)})</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        </section>
 
-        <div class="sp-stack-options-bar">
-          <label class="sp-checkbox-row">
-            <input type="checkbox" id="stack-auto-schedule" checked>
-            <span><strong>Auto-Pilot:</strong> Open &amp; close cycles automatically on schedule and roll over pending items</span>
-          </label>
-        </div>
+        <section class="sps-step">
+          <header class="sps-step-head">
+            <span class="sps-step-num">3</span>
+            <div>
+              <h5>Name your sprints <span class="sps-count" id="stack-count-badge">${stackItems.length}</span></h5>
+              <p>Give each sprint a short, clear name. Adding a goal is optional but helps the team stay focused.</p>
+            </div>
+          </header>
+          <div id="stack-sprints-rows" class="sps-rows"></div>
+          <button type="button" class="sps-add-row" id="btn-add-stack-row">
+            <i class="fa-solid fa-plus"></i> Add another sprint
+          </button>
+        </section>
+
+        <div class="sps-summary" id="stack-summary" aria-live="polite"></div>
+
+        <label class="sps-toggle">
+          <input type="checkbox" id="stack-auto-schedule" checked>
+          <span class="sps-switch" aria-hidden="true"></span>
+          <span class="sps-toggle-text">
+            <strong>Run these sprints automatically</strong>
+            <span>Each sprint starts and ends on its dates by itself, and unfinished work moves on to the next sprint.</span>
+          </span>
+        </label>
       </div>
     `;
 
+    const primaryLabel = (n) => completeSprintIdAfterStack
+      ? `<i class="fa-solid fa-check"></i> Close current &amp; create ${n} sprint${n === 1 ? '' : 's'}`
+      : `<i class="fa-solid fa-check"></i> Create ${n} sprint${n === 1 ? '' : 's'}`;
+
     Modal.open({
-      title: 'Stack Sprint Cadence',
+      title: `<i class="fa-solid fa-calendar-plus"></i> Plan Upcoming Sprints`,
       body: modalBody,
       size: 'lg',
       footerButtons: [
         { text: 'Cancel', class: 'btn-secondary', onClick: () => Modal.close() },
         {
-          text: completeSprintIdAfterStack ? 'Stack & Rollover Pending' : 'Create Sprint Stack',
+          text: primaryLabel(stackItems.length),
           class: 'btn-primary',
-          id: 'btn-confirm-stack-sprints',
           onClick: () => {
             const root = document.getElementById('sp-stack-modal-root');
             if (!root) return;
@@ -1267,7 +1304,7 @@ const BacklogView = {
 
             const rowEls = Array.from(root.querySelectorAll('.sp-stack-row'));
             if (rowEls.length === 0) {
-              Toast.warning('Add at least one sprint to the stack.');
+              Toast.warning('Add at least one sprint to your plan.');
               return;
             }
 
@@ -1279,7 +1316,8 @@ const BacklogView = {
               const goalInput = rowEls[i].querySelector('.stack-row-goal');
               const customName = nameInput ? nameInput.value.trim() : '';
               if (!customName) {
-                Toast.warning(`Please enter a name for Sprint #${i + 1}.`);
+                rowEls[i].classList.add('is-invalid');
+                Toast.warning(`Sprint ${i + 1} needs a name.`);
                 if (nameInput) nameInput.focus();
                 return;
               }
@@ -1317,10 +1355,22 @@ const BacklogView = {
       if (!root) return;
 
       const intervalInput = root.querySelector('#stack-interval-days');
+      const customWrap = root.querySelector('#stack-custom-length');
       const anchorInput = root.querySelector('#stack-anchor-start');
       const rowsContainer = root.querySelector('#stack-sprints-rows');
       const countBadge = root.querySelector('#stack-count-badge');
+      const summaryEl = root.querySelector('#stack-summary');
       const addRowBtn = root.querySelector('#btn-add-stack-row');
+      const autoInput = root.querySelector('#stack-auto-schedule');
+      const primaryBtn = Modal.footerEl ? Modal.footerEl.querySelector('.btn-primary') : null;
+
+      const lengthText = (days) => {
+        if (days % 7 === 0) {
+          const w = days / 7;
+          return `${w} week${w === 1 ? '' : 's'}`;
+        }
+        return `${days} day${days === 1 ? '' : 's'}`;
+      };
 
       const syncFromDOM = () => {
         const currentRows = rowsContainer.querySelectorAll('.sp-stack-row');
@@ -1347,33 +1397,56 @@ const BacklogView = {
         });
       };
 
+      const renderSummary = () => {
+        const windows = computeWindows();
+        const n = stackItems.length;
+        if (countBadge) countBadge.textContent = String(n);
+        if (primaryBtn) primaryBtn.innerHTML = primaryLabel(n);
+        if (!summaryEl || !windows.length) return;
+        const first = windows[0];
+        const last = windows[windows.length - 1];
+        summaryEl.innerHTML = `
+          <i class="fa-solid fa-wand-magic-sparkles"></i>
+          <span>
+            You're planning <strong>${n} sprint${n === 1 ? '' : 's'}</strong> of
+            <strong>${lengthText(first.intervalDays)}</strong> each, running from
+            <strong>${esc(first.startLabel)}</strong> to <strong>${esc(last.endLabel)}</strong>.
+            ${autoInput && autoInput.checked ? 'They will start and finish automatically.' : 'You will start and finish each sprint yourself.'}
+          </span>
+        `;
+      };
+
       const renderRows = () => {
         const windows = computeWindows();
-        if (countBadge) countBadge.textContent = String(stackItems.length);
 
         rowsContainer.innerHTML = stackItems.map((item, idx) => {
           const w = windows[idx];
           return `
-            <div class="sp-stack-row" data-stack-index="${idx}">
-              <div class="sp-stack-row-seq">
-                <span class="sp-stack-seq-num">#${idx + 1}</span>
-                <span class="sp-stack-seq-days">${w.intervalDays}d</span>
-              </div>
-              <div class="sp-stack-row-fields">
-                <div class="sp-stack-row-top">
-                  <input type="text" class="form-input stack-row-name" value="${esc(item.name)}" placeholder="Sprint #${idx + 1} name..." required>
-                  <span class="sp-stack-window-badge" data-stack-window="${idx}">
-                    <i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} → ${esc(w.endLabel)}
+            <div class="sp-stack-row sps-row" data-stack-index="${idx}">
+              <span class="sps-row-num" aria-hidden="true">${idx + 1}</span>
+              <div class="sps-row-fields">
+                <div class="sps-row-top">
+                  <label class="sr-only" for="stack-row-name-${idx}">Sprint ${idx + 1} name</label>
+                  <input type="text" id="stack-row-name-${idx}" class="form-input stack-row-name" value="${esc(item.name)}" placeholder="e.g. Sprint ${baseNum + idx} — Checkout redesign" required>
+                  <span class="sps-row-dates" data-stack-window="${idx}">
+                    <i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} – ${esc(w.endLabel)}
                   </span>
                 </div>
-                <input type="text" class="form-input stack-row-goal" value="${esc(item.goal)}" placeholder="Optional goal or milestone...">
+                <label class="sr-only" for="stack-row-goal-${idx}">Sprint ${idx + 1} goal</label>
+                <input type="text" id="stack-row-goal-${idx}" class="form-input stack-row-goal" value="${esc(item.goal)}" placeholder="What should this sprint achieve? (optional)">
               </div>
-              <button type="button" class="sp-stack-row-remove" data-remove-stack-idx="${idx}" title="Remove from stack" ${stackItems.length <= 1 ? 'disabled' : ''}>
+              <button type="button" class="sps-row-remove" data-remove-stack-idx="${idx}"
+                title="${stackItems.length <= 1 ? 'You need at least one sprint' : 'Remove this sprint'}"
+                aria-label="Remove sprint ${idx + 1}" ${stackItems.length <= 1 ? 'disabled' : ''}>
                 <i class="fa-regular fa-trash-can"></i>
               </button>
             </div>
           `;
         }).join('');
+
+        rowsContainer.querySelectorAll('.stack-row-name').forEach(input => {
+          input.addEventListener('input', () => input.closest('.sp-stack-row')?.classList.remove('is-invalid'));
+        });
 
         rowsContainer.querySelectorAll('[data-remove-stack-idx]').forEach(btn => {
           btn.addEventListener('click', () => {
@@ -1384,6 +1457,8 @@ const BacklogView = {
             renderRows();
           });
         });
+
+        renderSummary();
       };
 
       const updateWindowBadgesOnly = () => {
@@ -1392,28 +1467,35 @@ const BacklogView = {
           const w = windows[idx];
           if (!w) return;
           const badge = row.querySelector('[data-stack-window]');
-          const daysEl = row.querySelector('.sp-stack-seq-days');
-          if (badge) badge.innerHTML = `<i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} → ${esc(w.endLabel)}`;
-          if (daysEl) daysEl.textContent = `${w.intervalDays}d`;
+          if (badge) badge.innerHTML = `<i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} – ${esc(w.endLabel)}`;
+        });
+        renderSummary();
+      };
+
+      const setActiveCard = (key) => {
+        root.querySelectorAll('[data-interval-preset]').forEach(card => {
+          const active = card.dataset.intervalPreset === String(key);
+          card.classList.toggle('is-active', active);
+          card.setAttribute('aria-checked', active ? 'true' : 'false');
         });
       };
 
-      intervalInput.addEventListener('input', () => {
-        const val = Number(intervalInput.value);
-        root.querySelectorAll('[data-interval-preset]').forEach(chip => {
-          chip.classList.toggle('is-active', Number(chip.dataset.intervalPreset) === val);
-        });
-        updateWindowBadgesOnly();
-      });
-
+      intervalInput.addEventListener('input', updateWindowBadgesOnly);
       anchorInput.addEventListener('change', updateWindowBadgesOnly);
+      if (autoInput) autoInput.addEventListener('change', renderSummary);
 
-      root.querySelectorAll('[data-interval-preset]').forEach(chip => {
-        chip.addEventListener('click', () => {
-          const presetDays = Number(chip.dataset.intervalPreset) || 14;
-          intervalInput.value = String(presetDays);
-          root.querySelectorAll('[data-interval-preset]').forEach(c => c.classList.remove('is-active'));
-          chip.classList.add('is-active');
+      root.querySelectorAll('[data-interval-preset]').forEach(card => {
+        card.addEventListener('click', () => {
+          const preset = card.dataset.intervalPreset;
+          setActiveCard(preset);
+          if (preset === 'custom') {
+            customWrap.hidden = false;
+            intervalInput.focus();
+            intervalInput.select();
+          } else {
+            customWrap.hidden = true;
+            intervalInput.value = String(Number(preset) || 14);
+          }
           updateWindowBadgesOnly();
         });
       });
@@ -1422,15 +1504,14 @@ const BacklogView = {
         addRowBtn.addEventListener('click', () => {
           syncFromDOM();
           const nextIdx = stackItems.length;
-          stackItems.push({
-            name: `Sprint ${baseNum + nextIdx} — Cycle ${nextIdx + 1}`,
-            goal: ''
-          });
+          stackItems.push({ name: `Sprint ${baseNum + nextIdx}`, goal: '' });
           renderRows();
           const nameInputs = rowsContainer.querySelectorAll('.stack-row-name');
           if (nameInputs.length > 0) {
-            nameInputs[nameInputs.length - 1].focus();
-            nameInputs[nameInputs.length - 1].select();
+            const last = nameInputs[nameInputs.length - 1];
+            last.focus();
+            last.select();
+            last.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
           }
         });
       }
@@ -3827,76 +3908,111 @@ const BacklogView = {
     `;
   },
 
-  // ── POPUP MODAL FOR COMPLETED SPRINT RETROSPECTIVE REPORT ──
+  // ── SPRINT REPORT HELPERS (shared by popup + PDF) ──
+  _sprintReportVerdict(stats) {
+    const pct = stats.completionPct;
+    if (!stats.committedCount) {
+      return { tone: 'neutral', icon: 'fa-circle-info', title: 'No work was planned in this sprint', short: 'No work planned' };
+    }
+    if (pct >= 90) return { tone: 'success', icon: 'fa-trophy', title: 'Excellent sprint — almost everything got done!', short: 'Excellent' };
+    if (pct >= 70) return { tone: 'success', icon: 'fa-thumbs-up', title: 'Solid sprint — most of the work was finished', short: 'On track' };
+    if (pct >= 40) return { tone: 'warning', icon: 'fa-scale-balanced', title: 'Partly done — some work carried over', short: 'Partly done' };
+    return { tone: 'danger', icon: 'fa-triangle-exclamation', title: 'This sprint fell short of its plan', short: 'Fell short' };
+  },
+
+  _humanStatus(status) {
+    const map = {
+      'todo': 'To do', 'backlog': 'Backlog', 'in-progress': 'In progress', 'in_progress': 'In progress',
+      'review': 'In review', 'in-review': 'In review', 'blocked': 'Blocked', 'done': 'Done'
+    };
+    if (map[status]) return map[status];
+    const s = String(status || '').replace(/[-_]+/g, ' ').trim();
+    return s ? s.charAt(0).toUpperCase() + s.slice(1) : '—';
+  },
+
+  _sprintReportData(sprint) {
+    const sprintTasks = AppState.tasks.filter(t => t.sprintId === sprint.id);
+    const stats = this._analyzeCompletedSprint(sprint, sprintTasks);
+    const { startMs, endMs } = AppState.getSprintWindowMs(sprint);
+    const verdict = this._sprintReportVerdict(stats);
+    const destination = stats.movedToSprint ? stats.movedToSprint.name : 'the backlog';
+    return {
+      stats,
+      verdict,
+      destination,
+      startLabel: Utils.formatDate(startMs),
+      endLabel: Utils.formatDate(endMs),
+      startTime: Utils.formatTimeHMS(startMs),
+      endTime: Utils.formatTimeHMS(endMs),
+      multiProject: stats.projectBreakdown.length > 1
+    };
+  },
+
+  // ── POPUP MODAL FOR COMPLETED SPRINT REPORT (user-friendly retrospective) ──
   openSprintReportModal(sprintId) {
     const sprint = AppState.sprints.find(s => s.id === sprintId);
     if (!sprint) return;
 
     const esc = Utils.escapeHTML;
-    const sprintTasks = AppState.tasks.filter(t => t.sprintId === sprint.id);
-    const stats = this._analyzeCompletedSprint(sprint, sprintTasks);
+    const data = this._sprintReportData(sprint);
+    const { stats, verdict, destination, multiProject } = data;
     const completedGroups = this._groupTasksByProject(stats.completedTasks);
     const incompleteGroups = this._groupTasksByProject(stats.incompleteTasks);
-    const { startMs, endMs } = AppState.getSprintWindowMs(sprint);
-    const startDateLabel = Utils.formatDate(startMs);
-    const startTimeHMS = Utils.formatTimeHMS(startMs);
-    const endDateLabel = Utils.formatDate(endMs);
-    const endTimeHMS = Utils.formatTimeHMS(endMs);
 
-    const multiProject = stats.projectBreakdown.length > 1;
+    const carriedPct = stats.committedCount ? Math.min(100 - stats.completionPct, Math.round((stats.incompleteCount / stats.committedCount) * 100)) : 0;
 
-    // Scenario-adaptive retrospective KPIs (omit zero-signal metrics)
-    const deliveredSubParts = [];
-    if (stats.bufferCompletedCount > 0) deliveredSubParts.push(`${stats.bufferCompletedCount} done in buffer`);
-    if (stats.bufferCarryInCount > 0) deliveredSubParts.push(`${stats.bufferCarryInCount} from prior buffer`);
-    if (stats.incompleteCount > 0) {
-      deliveredSubParts.push(`${stats.incompleteCount} rolled over ${stats.movedToSprint ? `to ${stats.movedToSprint.name}` : 'to backlog'}`);
-    } else if (deliveredSubParts.length === 0) {
-      deliveredSubParts.push('100% of scope delivered');
+    // Plain-language summary sentence
+    let summary;
+    if (!stats.committedCount) {
+      summary = 'There were no work items in this sprint, so there is nothing to report yet.';
+    } else {
+      summary = `The team finished <strong>${stats.completedCount} of ${stats.committedCount}</strong> work item${stats.committedCount === 1 ? '' : 's'}.`;
+      if (stats.incompleteCount > 0) {
+        summary += ` <strong>${stats.incompleteCount}</strong> unfinished item${stats.incompleteCount === 1 ? ' was' : 's were'} moved to <strong>${esc(destination)}</strong>.`;
+      } else {
+        summary += ' Nothing had to be carried over. 🎉';
+      }
     }
 
-    const reportKpis = [
+    // Friendly stat cards (only show what has data)
+    const statCards = [
       {
-        label: 'Items Delivered',
-        value: `${stats.completedCount}<small>/${stats.committedCount}</small>`,
-        sub: deliveredSubParts.join(' · ')
+        icon: 'fa-circle-check', tone: 'success',
+        value: `${stats.completedCount}<small> / ${stats.committedCount}</small>`,
+        label: 'Items finished',
+        help: stats.bufferCompletedCount > 0 ? `${stats.bufferCompletedCount} finished during the 2-day grace period` : 'Work items marked as done'
+      },
+      {
+        icon: 'fa-arrow-right-arrow-left', tone: stats.incompleteCount ? 'warning' : 'neutral',
+        value: `${stats.incompleteCount}`,
+        label: 'Carried over',
+        help: stats.incompleteCount ? `Moved to ${destination}` : 'Nothing left behind'
       }
     ];
     if (stats.committedPoints > 0) {
-      reportKpis.push({
-        label: 'Points Burned',
-        value: `${stats.completedPoints}<small>/${stats.committedPoints} pts</small>`,
-        sub: `${stats.pointsPct}% point velocity`
+      statCards.push({
+        icon: 'fa-bolt', tone: 'brand',
+        value: `${stats.completedPoints}<small> / ${stats.committedPoints}</small>`,
+        label: 'Story points',
+        help: `${stats.pointsPct}% of planned effort delivered`
       });
     }
     if (stats.totalTracked > 0 || stats.totalEstimate > 0) {
-      reportKpis.push({
-        label: 'Time Logged',
+      statCards.push({
+        icon: 'fa-clock', tone: 'violet',
         value: Utils.formatMinutes(stats.totalTracked),
-        sub: stats.totalEstimate ? `of ${Utils.formatMinutes(stats.totalEstimate)} estimated` : 'Logged across cycle'
+        label: 'Time logged',
+        help: stats.totalEstimate ? `Estimated ${Utils.formatMinutes(stats.totalEstimate)}` : 'Total time tracked'
       });
     }
-    if (multiProject) {
-      reportKpis.push({
-        label: 'Projects',
-        value: `${stats.projectBreakdown.length}`,
-        sub: `${stats.allTasks.length} total work items`
-      });
-    } else if (reportKpis.length < 3) {
-      reportKpis.push({
-        label: 'Cycle Length',
-        value: `${stats.durationDays}d`,
-        sub: `Closed ${stats.completedAtLabel}`
+    if (statCards.length < 4) {
+      statCards.push({
+        icon: 'fa-calendar-days', tone: 'neutral',
+        value: `${stats.durationDays}<small> days</small>`,
+        label: 'Sprint length',
+        help: `Closed on ${stats.completedAtLabel}`
       });
     }
-
-    const ringC = 2 * Math.PI * 22;
-    const ringOffset = ringC * (1 - stats.completionPct / 100);
-    const ringColor = stats.completionPct >= 80
-      ? 'var(--sp-success-dot)'
-      : stats.completionPct >= 50
-        ? 'var(--sp-warning-dot)'
-        : 'var(--sp-brand)';
 
     const renderRow = (t, isRolledOver) => this._renderCompletedSprintTaskRow(t, isRolledOver, {
       sprint,
@@ -3939,64 +4055,73 @@ const BacklogView = {
     };
 
     const bodyHTML = `
-      <div class="sprint-report-modal">
-        <div class="sprint-report-banner">
-          <div class="sp-popup-summary-left">
-            <div class="sprint-report-dates">
-              <span class="sp-pill tone-success"><i class="fa-solid fa-check"></i> Completed Cycle</span>
-              <span class="sp-popup-dates">
-                <i class="fa-regular fa-calendar"></i>
-                <span class="sp-popup-dt-pair">
-                  <strong>${esc(startDateLabel)}</strong>
-                  <code class="sp-hms-badge">${esc(startTimeHMS)}</code>
-                </span>
-                <span class="sp-popup-dt-sep">→</span>
-                <span class="sp-popup-dt-pair">
-                  <strong>${esc(endDateLabel)}</strong>
-                  <code class="sp-hms-badge">${esc(endTimeHMS)}</code>
-                </span>
-                <span class="sp-popup-dt-days">(${stats.durationDays}d)</span>
+      <div class="sprint-report-modal srp-v2">
+        <section class="srp-hero tone-${verdict.tone}">
+          <div class="srp-hero-main">
+            <span class="srp-eyebrow"><i class="fa-solid ${verdict.icon}"></i> Sprint finished · ${esc(stats.completedAtLabel)}</span>
+            <h3 class="srp-headline">${esc(verdict.title)}</h3>
+            <p class="srp-summary">${summary}</p>
+            <div class="srp-meta">
+              <span title="Started ${esc(data.startTime)} · Ended ${esc(data.endTime)}">
+                <i class="fa-regular fa-calendar"></i> ${esc(data.startLabel)} – ${esc(data.endLabel)}
               </span>
+              <span><i class="fa-regular fa-hourglass-half"></i> ${stats.durationDays} days</span>
+              ${multiProject ? `<span><i class="fa-regular fa-folder-open"></i> ${stats.projectBreakdown.length} projects</span>` : ''}
             </div>
-            ${sprint.goal ? `<p class="sprint-report-goal">${esc(sprint.goal)}</p>` : ''}
-          </div>
-          <div class="sp-report-ring-wrap">
-            <div class="sp-medallion is-lg">
-              <svg viewBox="0 0 52 52" aria-hidden="true">
-                <circle class="sp-medallion-track" cx="26" cy="26" r="22"></circle>
-                <circle class="sp-medallion-fill" cx="26" cy="26" r="22"
-                  style="stroke: ${ringColor}; stroke-dasharray: ${ringC.toFixed(2)}; stroke-dashoffset: ${ringOffset.toFixed(2)};"></circle>
-              </svg>
-              <span>${stats.completionPct}%</span>
-            </div>
-            <span class="sp-report-ring-label">Delivery</span>
-          </div>
-        </div>
-
-        <div class="sc-kpi-wrap">
-          <div class="sc-kpi-grid" style="--kpi-cols:${reportKpis.length};">
-            ${reportKpis.map(k => `
-              <div class="sc-kpi-card">
-                <span class="sc-kpi-label">${k.label}</span>
-                <strong class="sc-kpi-value">${k.value}</strong>
-                <span class="sc-kpi-sub">${esc(k.sub)}</span>
+            ${sprint.goal ? `
+              <div class="srp-goal">
+                <i class="fa-solid fa-bullseye"></i>
+                <div><span>Sprint goal</span><p>${esc(sprint.goal)}</p></div>
               </div>
-            `).join('')}
+            ` : ''}
           </div>
-        </div>
+          <div class="srp-score" aria-label="${stats.completionPct}% of work finished">
+            <strong>${stats.completionPct}<small>%</small></strong>
+            <span>of work finished</span>
+          </div>
+        </section>
+
+        ${stats.committedCount ? `
+          <section class="srp-progress" aria-label="Progress breakdown">
+            <div class="srp-progress-bar">
+              <span class="is-done" style="width:${stats.completionPct}%"></span>
+              <span class="is-carried" style="width:${carriedPct}%"></span>
+            </div>
+            <div class="srp-legend">
+              <span><i class="srp-swatch is-done"></i> Finished · ${stats.completedCount}</span>
+              ${stats.incompleteCount ? `<span><i class="srp-swatch is-carried"></i> Carried over · ${stats.incompleteCount}</span>` : ''}
+            </div>
+          </section>
+        ` : ''}
+
+        <section class="srp-stats">
+          ${statCards.map(c => `
+            <div class="srp-stat tone-${c.tone}">
+              <span class="srp-stat-icon"><i class="fa-solid ${c.icon}"></i></span>
+              <div>
+                <strong class="srp-stat-value">${c.value}</strong>
+                <span class="srp-stat-label">${c.label}</span>
+                <span class="srp-stat-help">${esc(c.help)}</span>
+              </div>
+            </div>
+          `).join('')}
+        </section>
 
         ${multiProject ? `
-          <div class="sprint-report-section">
-            <h4>Project Delivery Breakdown</h4>
+          <details class="srp-section" open>
+            <summary>
+              <span class="srp-section-title"><i class="fa-solid fa-layer-group"></i> How each project did</span>
+              <i class="fa-solid fa-chevron-down srp-chevron"></i>
+            </summary>
             <div class="sprint-report-table-wrap">
               <table class="sprint-report-table">
                 <thead>
                   <tr>
                     <th>Project</th>
-                    <th>Delivered</th>
+                    <th>Finished</th>
                     ${stats.committedPoints > 0 ? '<th>Points</th>' : ''}
-                    ${stats.totalTracked > 0 ? '<th>Logged</th>' : ''}
-                    <th>Rate</th>
+                    ${stats.totalTracked > 0 ? '<th>Time logged</th>' : ''}
+                    <th>Progress</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4005,10 +4130,9 @@ const BacklogView = {
                       <td>
                         <span class="sc-dot" style="background:${pb.project.color || '#0057d2'};margin-right:6px;"></span>
                         <strong>${esc(pb.project.name)}</strong>
-                        ${pb.project.key ? `<span class="sc-proj-key" style="margin-left:4px;">${esc(pb.project.key)}</span>` : ''}
                       </td>
-                      <td>${pb.done} / ${pb.total}</td>
-                      ${stats.committedPoints > 0 ? `<td>${pb.ptsDone} / ${pb.ptsTotal} pts</td>` : ''}
+                      <td>${pb.done} of ${pb.total}</td>
+                      ${stats.committedPoints > 0 ? `<td>${pb.ptsDone} of ${pb.ptsTotal}</td>` : ''}
                       ${stats.totalTracked > 0 ? `<td>${Utils.formatMinutes(pb.tracked)}</td>` : ''}
                       <td>
                         <div class="sp-table-rate">
@@ -4021,37 +4145,40 @@ const BacklogView = {
                 </tbody>
               </table>
             </div>
-          </div>
+          </details>
         ` : ''}
 
-        <div class="sprint-report-section">
-          <div class="sc-tasks-section-head">
-            <h4>Delivered Work Items <span class="sp-count-pill is-success">${stats.completedTasks.length}</span></h4>
-          </div>
+        <details class="srp-section" open>
+          <summary>
+            <span class="srp-section-title"><i class="fa-solid fa-circle-check is-success"></i> What got done <span class="sp-count-pill is-success">${stats.completedTasks.length}</span></span>
+            <i class="fa-solid fa-chevron-down srp-chevron"></i>
+          </summary>
           ${completedGroups.length
         ? renderGroupList(completedGroups, false)
-        : '<div class="sc-empty-box">No completed work items recorded in this sprint.</div>'}
-        </div>
+        : '<div class="sc-empty-box">No work items were finished in this sprint.</div>'}
+        </details>
 
         ${incompleteGroups.length ? `
-          <div class="sprint-report-section">
-            <div class="sc-tasks-section-head">
-              <h4>Rolled-Over Work Items <span class="sp-count-pill">${stats.incompleteTasks.length}</span></h4>
-              <span class="sp-muted-meta">${stats.movedToSprint ? `Moved to ${esc(stats.movedToSprint.name)}` : 'Returned to Backlog'}</span>
-            </div>
+          <details class="srp-section" open>
+            <summary>
+              <span class="srp-section-title"><i class="fa-solid fa-share is-warning"></i> Not finished — moved to ${esc(destination)} <span class="sp-count-pill">${stats.incompleteTasks.length}</span></span>
+              <i class="fa-solid fa-chevron-down srp-chevron"></i>
+            </summary>
             ${renderGroupList(incompleteGroups, true)}
-          </div>
+          </details>
         ` : ''}
+
+        <p class="srp-hint"><i class="fa-regular fa-lightbulb"></i> Tip: click any work item to open its full details.</p>
       </div>
     `;
 
     Modal.open({
-      title: `<i class="fa-solid fa-chart-pie"></i> Retrospective: ${esc(sprint.name)}`,
+      title: `<i class="fa-solid fa-flag-checkered"></i> Sprint Report · ${esc(sprint.name)}`,
       body: bodyHTML,
       size: 'xl',
       footerButtons: [
         {
-          text: 'Edit Cycle',
+          text: '<i class="fa-regular fa-pen-to-square"></i> Edit sprint',
           class: 'btn-ghost',
           onClick: () => {
             Modal.close();
@@ -4059,14 +4186,22 @@ const BacklogView = {
           }
         },
         {
-          text: 'Reopen Cycle',
+          text: '<i class="fa-solid fa-rotate-left"></i> Reopen sprint',
           class: 'btn-secondary',
           onClick: () => {
-            AppState.reopenSprint(sprint.id);
-            Modal.close();
+            Modal.confirm(
+              'Reopen this sprint?',
+              `<strong>${esc(sprint.name)}</strong> will become active again so you can keep working on it.`,
+              () => AppState.reopenSprint(sprint.id)
+            );
           }
         },
-        { text: 'Close', class: 'btn-primary', onClick: () => Modal.close() }
+        {
+          text: '<i class="fa-solid fa-file-arrow-down"></i> Download PDF',
+          class: 'btn-primary',
+          onClick: (e) => this.downloadSprintReportPDF(sprint.id, e && e.currentTarget)
+        },
+        { text: 'Close', class: 'btn-secondary', onClick: () => Modal.close() }
       ]
     });
 
@@ -4079,5 +4214,356 @@ const BacklogView = {
         });
       });
     }, 40);
+  },
+
+  // ── PDF EXPORT OF COMPLETED SPRINT REPORT ──
+  _loadScriptOnce(src) {
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[data-lazy-src="${src}"]`);
+      if (existing && existing.dataset.loaded === 'true') return resolve();
+      const el = existing || document.createElement('script');
+      el.addEventListener('load', () => { el.dataset.loaded = 'true'; resolve(); }, { once: true });
+      el.addEventListener('error', () => { el.remove(); reject(new Error(`Failed to load ${src}`)); }, { once: true });
+      if (!existing) {
+        el.src = src;
+        el.async = true;
+        el.dataset.lazySrc = src;
+        document.head.appendChild(el);
+      }
+    });
+  },
+
+  async _ensureJsPDF() {
+    const ready = () => window.jspdf && window.jspdf.jsPDF && typeof window.jspdf.jsPDF.API.autoTable === 'function';
+    if (ready()) return window.jspdf.jsPDF;
+    if (!(window.jspdf && window.jspdf.jsPDF)) {
+      await this._loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    }
+    if (!ready()) {
+      await this._loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+    }
+    if (!ready()) throw new Error('PDF library unavailable');
+    return window.jspdf.jsPDF;
+  },
+
+  async downloadSprintReportPDF(sprintId, triggerBtn = null) {
+    const sprint = AppState.sprints.find(s => s.id === sprintId);
+    if (!sprint) return;
+
+    const originalHTML = triggerBtn ? triggerBtn.innerHTML : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Preparing PDF…';
+    }
+
+    try {
+      const JsPDF = await this._ensureJsPDF();
+      this._buildSprintReportPDF(JsPDF, sprint);
+      if (typeof Toast !== 'undefined') Toast.success('Sprint report downloaded as PDF.');
+    } catch (err) {
+      console.warn('[SprintReport] jsPDF unavailable, falling back to print view:', err);
+      this._printSprintReportFallback(sprint);
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.innerHTML = originalHTML;
+      }
+    }
+  },
+
+  _buildSprintReportPDF(JsPDF, sprint) {
+    const data = this._sprintReportData(sprint);
+    const { stats, verdict, destination, multiProject } = data;
+
+    // Standard PDF fonts only support Latin-1 — normalise common Unicode punctuation.
+    const clean = (v) => String(v == null ? '' : v)
+      .replace(/[\u2014\u2013]/g, '-')
+      .replace(/[\u2192\u2794\u279C]/g, '->')
+      .replace(/[\u00B7\u2022]/g, '|')
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/\u2026/g, '...')
+      .replace(/[^\x00-\xFF]/g, '');
+
+    const doc = new JsPDF({ unit: 'pt', format: 'a4' });
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const M = 40;
+    const contentW = pageW - M * 2;
+
+    const BRAND = [0, 87, 210];
+    const INK = [29, 45, 62];
+    const MUTED = [91, 115, 139];
+    const LINE = [221, 227, 234];
+    const toneRGB = {
+      success: [16, 126, 62], warning: [180, 83, 9], danger: [187, 0, 0], neutral: [71, 94, 117]
+    };
+    const toneColor = toneRGB[verdict.tone] || toneRGB.neutral;
+
+    // ── Header band ──
+    doc.setFillColor(...BRAND);
+    doc.rect(0, 0, pageW, 92, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text('SPRINT REPORT', M, 34);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(20);
+    const titleLines = doc.splitTextToSize(clean(sprint.name), contentW - 120);
+    doc.text(titleLines[0], M, 60);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(clean(`${data.startLabel} - ${data.endLabel}  |  ${stats.durationDays} days  |  Closed ${stats.completedAtLabel}`), M, 78);
+    doc.text(clean(`Generated ${Utils.formatDate(new Date().toISOString())}`), pageW - M, 34, { align: 'right' });
+
+    let y = 122;
+
+    // ── Verdict + score ──
+    doc.setDrawColor(...LINE);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(M, y, contentW, 86, 6, 6, 'FD');
+    doc.setFillColor(...toneColor);
+    doc.rect(M, y, 4, 86, 'F');
+
+    doc.setTextColor(...toneColor);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(30);
+    doc.text(`${stats.completionPct}%`, pageW - M - 18, y + 44, { align: 'right' });
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...MUTED);
+    doc.text('of work finished', pageW - M - 18, y + 60, { align: 'right' });
+
+    doc.setTextColor(...INK);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text(clean(verdict.title), M + 18, y + 26);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(...MUTED);
+    let summaryText;
+    if (!stats.committedCount) {
+      summaryText = 'There were no work items in this sprint.';
+    } else {
+      summaryText = `The team finished ${stats.completedCount} of ${stats.committedCount} work items.`;
+      summaryText += stats.incompleteCount
+        ? ` ${stats.incompleteCount} unfinished item${stats.incompleteCount === 1 ? ' was' : 's were'} moved to ${destination}.`
+        : ' Nothing had to be carried over.';
+    }
+    doc.text(doc.splitTextToSize(clean(summaryText), contentW - 150), M + 18, y + 44);
+
+    // progress bar
+    if (stats.committedCount) {
+      const barX = M + 18;
+      const barY = y + 66;
+      const barW = contentW - 150;
+      doc.setFillColor(230, 234, 239);
+      doc.roundedRect(barX, barY, barW, 7, 3.5, 3.5, 'F');
+      const doneW = barW * (stats.completionPct / 100);
+      if (doneW > 0) {
+        doc.setFillColor(16, 126, 62);
+        doc.roundedRect(barX, barY, Math.max(doneW, 7), 7, 3.5, 3.5, 'F');
+      }
+    }
+    y += 104;
+
+    // ── Goal ──
+    if (sprint.goal) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(...MUTED);
+      doc.text('SPRINT GOAL', M, y);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(10.5);
+      doc.setTextColor(...INK);
+      const goalLines = doc.splitTextToSize(clean(sprint.goal), contentW);
+      doc.text(goalLines, M, y + 15);
+      y += 15 + goalLines.length * 13 + 12;
+    }
+
+    // ── Stat boxes ──
+    const boxes = [
+      { label: 'Items finished', value: `${stats.completedCount} / ${stats.committedCount}` },
+      { label: 'Carried over', value: `${stats.incompleteCount}` }
+    ];
+    if (stats.committedPoints > 0) boxes.push({ label: 'Story points', value: `${stats.completedPoints} / ${stats.committedPoints}` });
+    if (stats.totalTracked > 0 || stats.totalEstimate > 0) boxes.push({ label: 'Time logged', value: Utils.formatMinutes(stats.totalTracked) });
+    if (boxes.length < 4) boxes.push({ label: 'Sprint length', value: `${stats.durationDays} days` });
+
+    const gap = 10;
+    const boxW = (contentW - gap * (boxes.length - 1)) / boxes.length;
+    boxes.forEach((b, i) => {
+      const bx = M + i * (boxW + gap);
+      doc.setDrawColor(...LINE);
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(bx, y, boxW, 52, 5, 5, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(15);
+      doc.setTextColor(...INK);
+      doc.text(clean(b.value), bx + 12, y + 24);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(...MUTED);
+      doc.text(clean(b.label), bx + 12, y + 40);
+    });
+    y += 72;
+
+    const sectionTitle = (text, color = INK) => {
+      if (y > pageH - 100) { doc.addPage(); y = M + 10; }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.setTextColor(...color);
+      doc.text(clean(text), M, y);
+      y += 8;
+    };
+
+    const tableDefaults = {
+      margin: { left: M, right: M, bottom: 48 },
+      styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 5, textColor: INK, lineColor: LINE, lineWidth: 0.5, overflow: 'linebreak' },
+      headStyles: { fillColor: [241, 244, 248], textColor: MUTED, fontStyle: 'bold', fontSize: 8 },
+      alternateRowStyles: { fillColor: [251, 252, 253] },
+      theme: 'grid'
+    };
+
+    const projectName = (t) => {
+      const p = AppState.projects.find(pr => pr.id === t.projectId);
+      return p ? p.name : '-';
+    };
+
+    // ── Project breakdown ──
+    if (multiProject) {
+      sectionTitle('How each project did');
+      const head = ['Project', 'Finished'];
+      if (stats.committedPoints > 0) head.push('Points');
+      if (stats.totalTracked > 0) head.push('Time logged');
+      head.push('Progress');
+      doc.autoTable({
+        ...tableDefaults,
+        startY: y,
+        head: [head],
+        body: stats.projectBreakdown.map(pb => {
+          const row = [clean(pb.project.name), `${pb.done} of ${pb.total}`];
+          if (stats.committedPoints > 0) row.push(`${pb.ptsDone} of ${pb.ptsTotal}`);
+          if (stats.totalTracked > 0) row.push(clean(Utils.formatMinutes(pb.tracked)));
+          row.push(`${pb.pct}%`);
+          return row;
+        })
+      });
+      y = doc.lastAutoTable.finalY + 24;
+    }
+
+    // ── Finished items ──
+    sectionTitle(`What got done (${stats.completedTasks.length})`, [16, 126, 62]);
+    if (stats.completedTasks.length) {
+      doc.autoTable({
+        ...tableDefaults,
+        startY: y,
+        head: [['ID', 'Work item', 'Project', 'Priority', 'Points', 'Time logged']],
+        body: stats.completedTasks.map(t => [
+          clean(t.key || ''),
+          clean(t.title || 'Untitled') + (stats.bufferCompletedIds.has(t.id) ? '  (finished in grace period)' : ''),
+          clean(projectName(t)),
+          clean(this._humanStatus(t.priority)),
+          t.storyPoints ? String(t.storyPoints) : '-',
+          t.trackedTime ? clean(Utils.formatMinutes(t.trackedTime)) : '-'
+        ]),
+        columnStyles: { 0: { cellWidth: 56, fontStyle: 'bold' }, 1: { cellWidth: 'auto' }, 4: { halign: 'center', cellWidth: 42 }, 5: { cellWidth: 62 } }
+      });
+      y = doc.lastAutoTable.finalY + 24;
+    } else {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...MUTED);
+      doc.text('No work items were finished in this sprint.', M, y + 10);
+      y += 34;
+    }
+
+    // ── Carried-over items ──
+    if (stats.incompleteTasks.length) {
+      sectionTitle(`Not finished - moved to ${destination} (${stats.incompleteTasks.length})`, [180, 83, 9]);
+      doc.autoTable({
+        ...tableDefaults,
+        startY: y,
+        head: [['ID', 'Work item', 'Project', 'Status', 'Points']],
+        body: stats.incompleteTasks.map(t => [
+          clean(t.key || ''),
+          clean(t.title || 'Untitled'),
+          clean(projectName(t)),
+          clean(this._humanStatus(t.status)),
+          t.storyPoints ? String(t.storyPoints) : '-'
+        ]),
+        columnStyles: { 0: { cellWidth: 56, fontStyle: 'bold' }, 1: { cellWidth: 'auto' }, 4: { halign: 'center', cellWidth: 42 } }
+      });
+    }
+
+    // ── Footer on every page ──
+    const pages = doc.internal.getNumberOfPages();
+    for (let i = 1; i <= pages; i++) {
+      doc.setPage(i);
+      doc.setDrawColor(...LINE);
+      doc.line(M, pageH - 32, pageW - M, pageH - 32);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...MUTED);
+      doc.text(clean(`TaskForge | ${sprint.name}`), M, pageH - 18);
+      doc.text(`Page ${i} of ${pages}`, pageW - M, pageH - 18, { align: 'right' });
+    }
+
+    const safeName = clean(sprint.name).replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'sprint';
+    doc.save(`${safeName}-report.pdf`);
+  },
+
+  // Offline fallback: open a clean, printable report and let the browser "Save as PDF".
+  _printSprintReportFallback(sprint) {
+    const esc = Utils.escapeHTML;
+    const data = this._sprintReportData(sprint);
+    const { stats, verdict, destination } = data;
+    const projectName = (t) => (AppState.projects.find(p => p.id === t.projectId) || {}).name || '-';
+    const rows = (list, rolled) => list.map(t => `
+      <tr>
+        <td><b>${esc(t.key || '')}</b></td>
+        <td>${esc(t.title || 'Untitled')}</td>
+        <td>${esc(projectName(t))}</td>
+        <td>${esc(rolled ? this._humanStatus(t.status) : this._humanStatus(t.priority))}</td>
+        <td>${t.storyPoints || '-'}</td>
+      </tr>`).join('');
+
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(sprint.name)} - Sprint Report</title>
+      <style>
+        body{font-family:Segoe UI,Arial,sans-serif;color:#1d2d3e;margin:32px;}
+        h1{margin:0 0 4px;font-size:22px} .muted{color:#5b738b;font-size:12px}
+        .hero{border:1px solid #dde3ea;border-left:4px solid #0057d2;border-radius:6px;padding:14px 18px;margin:18px 0;display:flex;justify-content:space-between;gap:20px}
+        .pct{font-size:32px;font-weight:700;color:#0057d2;text-align:right}
+        .stats{display:flex;gap:10px;margin-bottom:18px}.stat{flex:1;border:1px solid #dde3ea;border-radius:6px;padding:10px 12px}
+        .stat b{display:block;font-size:18px} h2{font-size:14px;margin:20px 0 8px}
+        table{width:100%;border-collapse:collapse;font-size:12px} th,td{border:1px solid #dde3ea;padding:6px 8px;text-align:left} th{background:#f1f4f8;color:#5b738b}
+        @media print{body{margin:12mm}}
+      </style></head><body>
+      <div class="muted">SPRINT REPORT</div>
+      <h1>${esc(sprint.name)}</h1>
+      <div class="muted">${esc(data.startLabel)} – ${esc(data.endLabel)} · ${stats.durationDays} days · Closed ${esc(stats.completedAtLabel)}</div>
+      <div class="hero"><div><b>${esc(verdict.title)}</b><p class="muted">The team finished ${stats.completedCount} of ${stats.committedCount} work items.${stats.incompleteCount ? ` ${stats.incompleteCount} moved to ${esc(destination)}.` : ''}</p>${sprint.goal ? `<p><b>Goal:</b> ${esc(sprint.goal)}</p>` : ''}</div>
+      <div><div class="pct">${stats.completionPct}%</div><div class="muted">of work finished</div></div></div>
+      <div class="stats">
+        <div class="stat"><b>${stats.completedCount} / ${stats.committedCount}</b><span class="muted">Items finished</span></div>
+        <div class="stat"><b>${stats.incompleteCount}</b><span class="muted">Carried over</span></div>
+        ${stats.committedPoints > 0 ? `<div class="stat"><b>${stats.completedPoints} / ${stats.committedPoints}</b><span class="muted">Story points</span></div>` : ''}
+        ${stats.totalTracked > 0 ? `<div class="stat"><b>${esc(Utils.formatMinutes(stats.totalTracked))}</b><span class="muted">Time logged</span></div>` : ''}
+      </div>
+      <h2>What got done (${stats.completedTasks.length})</h2>
+      ${stats.completedTasks.length ? `<table><thead><tr><th>ID</th><th>Work item</th><th>Project</th><th>Priority</th><th>Points</th></tr></thead><tbody>${rows(stats.completedTasks, false)}</tbody></table>` : '<p class="muted">No work items were finished.</p>'}
+      ${stats.incompleteTasks.length ? `<h2>Not finished – moved to ${esc(destination)} (${stats.incompleteTasks.length})</h2><table><thead><tr><th>ID</th><th>Work item</th><th>Project</th><th>Status</th><th>Points</th></tr></thead><tbody>${rows(stats.incompleteTasks, true)}</tbody></table>` : ''}
+      <script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script>
+      </body></html>`;
+
+    const win = window.open('', '_blank');
+    if (!win) {
+      if (typeof Toast !== 'undefined') Toast.warning('Please allow pop-ups to download the sprint report.');
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    if (typeof Toast !== 'undefined') Toast.info('In the print dialog, choose "Save as PDF" to download the report.');
   }
 };
