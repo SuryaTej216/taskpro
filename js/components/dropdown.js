@@ -445,6 +445,7 @@ const DropdownUI = {
         taskKey: meta.taskKey,
         badge: meta.badge,
         badgeClass: meta.badgeClass,
+        disabled: !!opt.disabled,
         isSelected: opt.value === selectEl.value
       };
     });
@@ -495,7 +496,12 @@ const DropdownUI = {
 
     let html = '';
 
-    // Search header if applicable
+    // Optional category header sits flush at the top edge
+    if (title) {
+      html += `<div class="tf-dropdown-header">${Utils.escapeHTML(title)}</div>`;
+    }
+
+    // Search header sits cleanly underneath the title bar
     if (isSearchable) {
       html += `
         <div class="tf-dropdown-search-wrap">
@@ -505,15 +511,11 @@ const DropdownUI = {
       `;
     }
 
-    // Optional category header
-    if (title) {
-      html += `<div class="tf-dropdown-header">${Utils.escapeHTML(title)}</div>`;
-    }
-
     // Items list
     html += `<div class="tf-dropdown-items" role="group">`;
     items.forEach((item, idx) => {
       const isSelected = item.value === currentValue || item.isSelected;
+      const isDisabled = !!item.disabled;
       
       let prefixHTML = '';
       if (item.colorDot) {
@@ -526,11 +528,12 @@ const DropdownUI = {
 
       html += `
         <button type="button" 
-                class="tf-dropdown-item ${isSelected ? 'is-selected' : ''} ${item.isDanger ? 'is-danger' : ''}" 
+                class="tf-dropdown-item ${isSelected ? 'is-selected' : ''} ${item.isDanger ? 'is-danger' : ''} ${isDisabled ? 'is-disabled' : ''}" 
                 data-index="${idx}" 
                 data-value="${Utils.escapeHTML(String(item.value))}"
                 role="option"
-                aria-selected="${isSelected ? 'true' : 'false'}">
+                aria-selected="${isSelected ? 'true' : 'false'}"
+                ${isDisabled ? 'disabled aria-disabled="true"' : ''}>
           <span class="tf-dropdown-item-left">
             ${prefixHTML}
             <span class="tf-dropdown-item-label">${Utils.escapeHTML(item.label)}</span>
@@ -549,14 +552,22 @@ const DropdownUI = {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        if (btn.disabled) return;
         const val = btn.dataset.value;
-        if (this.onSelectCallback) {
-          this.onSelectCallback(val);
+        const cb = this.onSelectCallback;
+        const prevTrigger = this.activeTrigger;
+        if (cb) {
+          cb(val);
         }
         this.close();
-        if (this.activeTrigger) {
-          this.activeTrigger.focus({ preventScroll: true });
+        if (prevTrigger && prevTrigger.isConnected) {
+          prevTrigger.focus({ preventScroll: true });
         }
+      });
+
+      btn.addEventListener('mouseenter', () => {
+        if (btn.disabled) return;
+        this.menuEl.querySelectorAll('.tf-dropdown-item.is-focused').forEach(el => el.classList.remove('is-focused'));
       });
     });
 
@@ -579,6 +590,9 @@ const DropdownUI = {
           btn.style.display = matches ? 'flex' : 'none';
           if (matches) visibleCount++;
         });
+
+        this.focusedIndex = -1;
+        this.menuEl.querySelectorAll('.tf-dropdown-item.is-focused').forEach(el => el.classList.remove('is-focused'));
 
         let emptyEl = this.menuEl.querySelector('.tf-dropdown-empty');
         if (visibleCount === 0) {
@@ -612,39 +626,51 @@ const DropdownUI = {
    */
   positionMenu(trigger, customMinWidth) {
     const rect = trigger.getBoundingClientRect();
+    const viewportHeight = window.innerHeight;
+    const viewportWidth = window.innerWidth;
+    const itemsEl = this.menuEl.querySelector('.tf-dropdown-items');
+
+    // Clear previous sizing before measuring natural size
+    this.menuEl.style.minWidth = '';
+    this.menuEl.style.maxWidth = `${Math.min(viewportWidth - 20, Math.max(380, Math.round(rect.width)))}px`;
+    this.menuEl.style.width = '';
+    if (itemsEl) itemsEl.style.maxHeight = '';
 
     // Temporarily make visible to accurately measure height & width
     this.menuEl.style.visibility = 'hidden';
     this.menuEl.style.display = 'block';
 
     const menuRect = this.menuEl.getBoundingClientRect();
-    const menuWidth = Math.max(rect.width, customMinWidth || 160, menuRect.width || 160);
-    const menuHeight = menuRect.height || 220;
+    const maxAllowedWidth = Math.max(168, viewportWidth - 20);
+    const minMenuWidth = Math.min(maxAllowedWidth, Math.max(Math.round(rect.width), customMinWidth || 168));
+    const menuWidth = Math.min(maxAllowedWidth, Math.max(minMenuWidth, Math.ceil(menuRect.width)));
+    const naturalHeight = menuRect.height || 220;
 
-    this.menuEl.style.visibility = '';
-    this.menuEl.style.display = '';
+    const spaceBelow = viewportHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openAbove = naturalHeight > spaceBelow && spaceAbove > spaceBelow;
+    const availableSpace = Math.max(120, openAbove ? spaceAbove : spaceBelow);
 
-    const viewportHeight = window.innerHeight;
-    const viewportWidth = window.innerWidth;
-
-    const spaceBelow = viewportHeight - rect.bottom - 10;
-    const spaceAbove = rect.top - 10;
-
-    let top = rect.bottom + 4;
-    // Auto-flip above trigger if insufficient space below
-    if (menuHeight > spaceBelow && spaceAbove > spaceBelow) {
-      top = Math.max(10, rect.top - menuHeight - 4);
+    if (itemsEl && naturalHeight > availableSpace) {
+      const chromeHeight = Math.max(0, naturalHeight - itemsEl.getBoundingClientRect().height);
+      itemsEl.style.maxHeight = `${Math.max(96, Math.floor(availableSpace - chromeHeight - 4))}px`;
     }
 
+    const finalHeight = Math.min(naturalHeight, availableSpace);
+    const top = openAbove
+      ? Math.max(10, rect.top - finalHeight - 5)
+      : Math.min(viewportHeight - finalHeight - 10, rect.bottom + 5);
+
     let left = rect.left;
-    // Auto-align within horizontal viewport edges
     if (left + menuWidth > viewportWidth - 10) {
       left = Math.max(10, viewportWidth - menuWidth - 10);
     }
 
-    this.menuEl.style.top = `${Math.round(top)}px`;
+    this.menuEl.style.visibility = '';
+    this.menuEl.style.display = '';
+    this.menuEl.style.top = `${Math.round(Math.max(10, top))}px`;
     this.menuEl.style.left = `${Math.round(left)}px`;
-    this.menuEl.style.minWidth = `${Math.round(Math.min(menuWidth, viewportWidth - 20))}px`;
+    this.menuEl.style.minWidth = `${Math.round(minMenuWidth)}px`;
   },
 
   /**
@@ -678,7 +704,7 @@ const DropdownUI = {
       return;
     }
 
-    const visibleItems = Array.from(this.menuEl.querySelectorAll('.tf-dropdown-item:not([style*="display: none"])'));
+    const visibleItems = Array.from(this.menuEl.querySelectorAll('.tf-dropdown-item:not([disabled]):not([style*="display: none"])'));
     if (visibleItems.length === 0) return;
 
     if (e.key === 'ArrowDown') {

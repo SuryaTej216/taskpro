@@ -1186,12 +1186,17 @@
   padding: 0 0.6rem;
   border-radius: var(--radius-full);
   border: 1px solid var(--sp-border);
-  background: var(--sp-surface);
+  background-color: var(--sp-surface);
   color: var(--text-secondary);
   font-size: 0.74rem;
   font-weight: 500;
   gap: 5px;
   cursor: pointer;
+}
+
+.sp-composer-controls select,
+.sp-backlog-composer select {
+  padding-right: 26px;
 }
 
 .sp-composer .tf-dropdown-trigger:hover,
@@ -2695,11 +2700,15 @@
   padding: 0 0.58rem;
   border-radius: var(--radius-full);
   border: 1px solid var(--sp-border);
-  background: var(--sp-surface-subtle);
+  background-color: var(--sp-surface-subtle);
   color: var(--text-primary);
   font-size: 0.72rem;
   font-weight: 500;
   gap: 5px;
+}
+
+.sc-task-meta select {
+  padding-right: 24px;
 }
 
 .sp-popup-remove-btn {
@@ -3013,6 +3022,15 @@
 
 .sp-picker-search-wrap .form-input {
   padding-left: 2.15rem;
+  height: 36px;
+}
+
+.sp-picker-filters .tf-dropdown-trigger {
+  width: auto;
+  height: 36px;
+  min-width: 132px;
+  max-width: 210px;
+  flex: 0 0 auto;
 }
 
 .sp-picker-subbar {

@@ -243,10 +243,11 @@
 .dash-timer-readout select {
   max-width: 170px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 26px 0 8px;
   border-radius: var(--sap-radius-sm, 4px);
   border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.12);
+  background-color: rgba(255, 255, 255, 0.12);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
   color: #ffffff;
   font-size: 13px;
   outline: none;
@@ -425,10 +426,10 @@
 
 .dash-capture-select {
   height: 36px;
-  padding: 0 10px;
+  padding: 0 28px 0 10px;
   border-radius: var(--sap-radius-md, 8px);
   border: 1px solid var(--border);
-  background: var(--sap-chrome);
+  background-color: var(--sap-chrome);
   color: var(--sap-ink-body);
   font-size: 13px;
   font-weight: 400;
@@ -440,7 +441,7 @@
 .dash-capture-select:hover,
 .dash-capture-select:focus {
   border-color: var(--sap-primary);
-  background: var(--sap-canvas);
+  background-color: var(--sap-canvas);
 }
 
 .dash-capture-submit kbd {

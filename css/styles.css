@@ -426,6 +426,23 @@ select {
   outline: none;
 }
 
+/* Consistent appearance for any native <select> not enhanced by DropdownUI */
+select:not(.tf-select-hidden) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475e75' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  color-scheme: light;
+}
+
+[data-theme="dark"] select:not(.tf-select-hidden) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  color-scheme: dark;
+}
+
 a {
   color: var(--link-color);
   text-decoration: none;
@@ -1337,22 +1354,24 @@ code, kbd, .sp-mono-key, .datagrid-key-link, .project-key, .planner-task-key, .d
 
 .sap-project-popover {
   width: 260px;
-  padding: 6px;
+  padding: 0;
+  overflow: hidden;
 }
 
 .sap-profile-popover {
   position: fixed;
   width: 248px;
   z-index: 1000;
-  padding: 6px;
+  padding: 0;
+  overflow: hidden;
 }
 
 .sap-profile-header {
   padding: 12px 14px;
   background: var(--sap-dark-chrome-h);
   border-bottom: 1px solid var(--sap-dark-chrome-border);
-  margin: -6px -6px 6px -6px;
-  border-radius: 7px 7px 0 0;
+  margin: 0;
+  border-radius: 0;
 }
 
 .sap-profile-name {
