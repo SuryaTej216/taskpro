@@ -1151,9 +1151,251 @@ const BacklogView = {
     });
   },
 
+  // ── EXCEL / CSV IMPORT HELPERS FOR PLAN UPCOMING SPRINTS ──
+  async _ensureSheetJS() {
+    const ready = () => window.XLSX && typeof window.XLSX.read === 'function' && window.XLSX.utils;
+    if (ready()) return window.XLSX;
+    await this._loadScriptOnce('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js');
+    if (!ready()) throw new Error('Excel library unavailable');
+    return window.XLSX;
+  },
+
+  _escapeCSVCell(value) {
+    const str = String(value == null ? '' : value);
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  },
+
+  _parseCSVText(text) {
+    const src = String(text || '').replace(/^\uFEFF/, '');
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') {
+            cell += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          cell += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(cell);
+        cell = '';
+      } else if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' && src[i + 1] === '\n') i++;
+        row.push(cell);
+        rows.push(row);
+        row = [];
+        cell = '';
+      } else {
+        cell += ch;
+      }
+    }
+
+    if (cell.length > 0 || row.length > 0) {
+      row.push(cell);
+      rows.push(row);
+    }
+    return rows;
+  },
+
+  _normalizeSpreadsheetHeader(val) {
+    return String(val == null ? '' : val)
+      .replace(/^\uFEFF/, '')
+      .toLowerCase()
+      .replace(/[_-]+/g, ' ')
+      .replace(/[^a-z0-9 ]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  },
+
+  _extractSprintsFromSheetRows(rawRows) {
+    const nameAliases = new Set([
+      'sprint name', 'sprintname', 'name', 'sprint', 'title',
+      'sprint title', 'cycle', 'cycle name', 'iteration', 'iteration name'
+    ]);
+    const descAliases = new Set([
+      'description', 'sprint description', 'desc', 'goal', 'sprint goal',
+      'objective', 'notes', 'summary', 'details', 'scope'
+    ]);
+
+    const normalizedRows = (Array.isArray(rawRows) ? rawRows : []).map(r => (
+      Array.isArray(r) ? r.map(c => String(c == null ? '' : c).trim()) : []
+    ));
+
+    const firstNonEmptyIdx = normalizedRows.findIndex(r => r.some(c => c.length > 0));
+    if (firstNonEmptyIdx === -1) {
+      return {
+        items: [],
+        hasHeader: false,
+        skippedMissingName: 0,
+        nameHeader: 'Column A',
+        descHeader: 'Column B'
+      };
+    }
+
+    const headerRow = normalizedRows[firstNonEmptyIdx];
+    const headerNorms = headerRow.map(c => this._normalizeSpreadsheetHeader(c));
+    let nameIdx = headerNorms.findIndex(h => nameAliases.has(h));
+    let descIdx = headerNorms.findIndex(h => descAliases.has(h));
+    const hasHeader = nameIdx !== -1 || (descIdx !== -1 && headerRow.length > 1);
+
+    if (!hasHeader) {
+      nameIdx = 0;
+      descIdx = 1;
+    } else if (nameIdx === -1) {
+      nameIdx = descIdx === 0 ? 1 : 0;
+    }
+
+    const startIdx = hasHeader ? firstNonEmptyIdx + 1 : firstNonEmptyIdx;
+    const items = [];
+    let skippedMissingName = 0;
+
+    for (let i = startIdx; i < normalizedRows.length; i++) {
+      const r = normalizedRows[i];
+      if (!r || !r.some(c => c.length > 0)) continue;
+      const name = String(r[nameIdx] || '').trim();
+      const desc = descIdx >= 0 ? String(r[descIdx] || '').trim() : '';
+
+      if (!name) {
+        if (desc) skippedMissingName++;
+        continue;
+      }
+      items.push({ name, goal: desc });
+    }
+
+    return {
+      items,
+      hasHeader,
+      skippedMissingName,
+      nameHeader: hasHeader ? (headerRow[nameIdx] || `Column ${nameIdx + 1}`) : 'Column A',
+      descHeader: hasHeader && descIdx >= 0
+        ? (headerRow[descIdx] || `Column ${descIdx + 1}`)
+        : (descIdx >= 0 ? 'Column B' : '')
+    };
+  },
+
+  async _parseSprintImportFile(file) {
+    if (!file) throw new Error('No file selected.');
+    const MAX_BYTES = 10 * 1024 * 1024;
+    if (file.size > MAX_BYTES) {
+      throw new Error('This file is larger than 10 MB. Please upload a smaller spreadsheet.');
+    }
+
+    const fileName = file.name || 'upload';
+    const ext = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : '';
+
+    if (ext === 'csv') {
+      const text = await file.text();
+      const rows = this._parseCSVText(text);
+      return {
+        fileName,
+        sheets: [{ name: fileName, rows }]
+      };
+    }
+
+    if (ext !== 'xlsx' && ext !== 'xls') {
+      throw new Error('Unsupported file type. Please upload an .xlsx, .xls, or .csv file.');
+    }
+
+    let XLSX;
+    try {
+      XLSX = await this._ensureSheetJS();
+    } catch (err) {
+      throw new Error('Could not load the Excel reader (check your internet connection), or save your file as .csv and upload it here.');
+    }
+
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: 'array', cellDates: false, cellFormula: false });
+    const sheets = (workbook.SheetNames || [])
+      .map(name => {
+        const ws = workbook.Sheets[name];
+        const rows = ws ? XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false }) : [];
+        return { name, rows };
+      })
+      .filter(s => Array.isArray(s.rows) && s.rows.length > 0);
+
+    if (sheets.length === 0) {
+      throw new Error('No data sheets were found in this Excel file.');
+    }
+
+    return { fileName, sheets };
+  },
+
+  async _downloadSampleSprintsExcel(baseNum = 1, triggerBtn = null) {
+    const sampleRows = [
+      ['Sprint Name', 'Description'],
+      [`Sprint ${baseNum} — Discovery & Setup`, 'Finalize requirements, architecture, and core backlog priorities'],
+      [`Sprint ${baseNum + 1} — Core Build`, 'Implement the primary workflows and integrate backend services'],
+      [`Sprint ${baseNum + 2} — Integration & QA`, 'Connect edge cases, run end-to-end testing, and resolve defects'],
+      [`Sprint ${baseNum + 3} — Polish & Launch`, 'Performance tuning, documentation, and release readiness']
+    ];
+
+    const originalHTML = triggerBtn ? triggerBtn.innerHTML : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Preparing sample…';
+    }
+
+    try {
+      const XLSX = await this._ensureSheetJS();
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet(sampleRows);
+      ws['!cols'] = [{ wch: 34 }, { wch: 64 }];
+      XLSX.utils.book_append_sheet(wb, ws, 'Sprints');
+
+      const guideRows = [
+        ['How to fill out this template'],
+        ['1. Keep the headers "Sprint Name" and "Description" in row 1 of the Sprints sheet.'],
+        ['2. Enter one sprint per row. Sprint Name is required; Description is optional.'],
+        ['3. Dates are calculated automatically in TaskForge from Stages 1 and 2 — do not add date columns unless needed.'],
+        ['4. Save as .xlsx (or .csv) and upload in Stage 3 under "Import from Excel".']
+      ];
+      const guideWs = XLSX.utils.aoa_to_sheet(guideRows);
+      guideWs['!cols'] = [{ wch: 92 }];
+      XLSX.utils.book_append_sheet(wb, guideWs, 'Instructions');
+
+      XLSX.writeFile(wb, 'sample-sprints-template.xlsx');
+      if (typeof Toast !== 'undefined') Toast.success('Downloaded sample-sprints-template.xlsx');
+    } catch (err) {
+      console.warn('[SprintImport] SheetJS unavailable, falling back to CSV sample:', err);
+      const csv = '\uFEFF' + sampleRows.map(r => r.map(c => this._escapeCSVCell(c)).join(',')).join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'sample-sprints-template.csv';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (typeof Toast !== 'undefined') Toast.info('Downloaded sample-sprints-template.csv (Excel-compatible fallback).');
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.innerHTML = originalHTML;
+      }
+    }
+  },
+
   /**
    * Plan Upcoming Sprints (Stack Sprints) Modal:
-   * A friendly, step-by-step way to line up several back-to-back sprints at a fixed length.
+   * 3-stage slideshow wizard:
+   *   Stage 1: Number of days in each sprint
+   *   Stage 2: Start date & project scope
+   *   Stage 3: Direct entry of sprint names/descriptions OR import from Excel (.xlsx/.xls/.csv)
    */
   openStackSprintsModal(options = {}) {
     const esc = Utils.escapeHTML;
@@ -1178,104 +1420,259 @@ const BacklogView = {
     ];
 
     const lengthOptions = [
-      { days: 7, label: '1 week', hint: 'Fast feedback' },
-      { days: 14, label: '2 weeks', hint: 'Most popular' },
-      { days: 21, label: '3 weeks', hint: 'Bigger goals' },
-      { days: 28, label: '4 weeks', hint: 'Monthly rhythm' }
+      { days: 7, label: '1 week', hint: '7 days · Fast feedback' },
+      { days: 14, label: '2 weeks', hint: '14 days · Most popular' },
+      { days: 21, label: '3 weeks', hint: '21 days · Bigger goals' },
+      { days: 28, label: '4 weeks', hint: '28 days · Monthly rhythm' }
     ];
 
+    const stages = [
+      { num: 1, title: 'Sprint Length', sub: 'Days per sprint' },
+      { num: 2, title: 'Start & Project', sub: 'When & where' },
+      { num: 3, title: 'Names & Details', sub: 'Type or import Excel' }
+    ];
+
+    let currentStage = 1;
+    let entryMode = 'manual'; // 'manual' | 'excel'
+    let importStrategy = 'replace'; // 'replace' | 'append'
+    let importMeta = null; // { fileName, sheets, selectedSheetIdx, hasHeader, skippedMissingName, importedItems, preImportBackup, nameHeader, descHeader }
+
+    const parseLocalDate = (dateStr) => {
+      if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        return new Date(y, m - 1, d, 0, 0, 0, 0);
+      }
+      const now = new Date();
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    };
+
+    const addLocalDays = (base, days) => {
+      const d = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, 0, 0, 0);
+      d.setDate(d.getDate() + days);
+      return d;
+    };
+
+    const lengthText = (days) => {
+      if (days % 7 === 0) {
+        const w = days / 7;
+        return `${w} week${w === 1 ? '' : 's'} (${days} days)`;
+      }
+      return `${days} day${days === 1 ? '' : 's'}`;
+    };
+
     const modalBody = `
-      <div class="sp-stack-modal sps-v2" id="sp-stack-modal-root">
+      <div class="sp-stack-modal sps-v2 sps-wizard" id="sp-stack-modal-root">
         ${completeSprintIdAfterStack ? `
           <div class="sps-callout is-info">
             <i class="fa-solid fa-circle-info"></i>
             <div>
               <strong>Your current sprint will be closed</strong>
-              <span>Anything not finished yet will move into the first new sprint below, so nothing gets lost.</span>
+              <span>Anything not finished yet will move into the first new sprint you create, so nothing gets lost.</span>
             </div>
           </div>
-        ` : `
-          <p class="sps-intro">
-            Line up your next few sprints in one go. Choose how long each sprint lasts and when to begin —
-            we'll work out all the dates for you.
-          </p>
-        `}
+        ` : ''}
 
-        <section class="sps-step">
-          <header class="sps-step-head">
-            <span class="sps-step-num">1</span>
-            <div>
-              <h5>How long should each sprint last?</h5>
-              <p>Every sprint in this plan will have the same length.</p>
-            </div>
-          </header>
-          <div class="sps-length-grid" role="radiogroup" aria-label="Sprint length">
-            ${lengthOptions.map(o => `
-              <button type="button" class="sps-length-card ${o.days === 14 ? 'is-active' : ''}" role="radio"
-                aria-checked="${o.days === 14 ? 'true' : 'false'}" data-interval-preset="${o.days}">
-                <strong>${o.label}</strong>
-                <span>${o.hint}</span>
-              </button>
-            `).join('')}
-            <button type="button" class="sps-length-card" role="radio" aria-checked="false" data-interval-preset="custom">
-              <strong>Custom</strong>
-              <span>Pick the days</span>
+        <!-- Stage Progress Stepper -->
+        <nav class="sps-stepper" aria-label="Sprint planning stages">
+          <div class="sps-stepper-track" aria-hidden="true">
+            <div class="sps-stepper-fill" id="sps-stepper-fill" style="width: 0%;"></div>
+          </div>
+          ${stages.map((s, idx) => `
+            <button type="button" class="sps-stage-tab ${idx === 0 ? 'is-active' : ''}" data-go-stage="${s.num}" aria-current="${idx === 0 ? 'step' : 'false'}">
+              <span class="sps-stage-dot">
+                <span class="sps-stage-dot-num">${s.num}</span>
+                <i class="fa-solid fa-check sps-stage-dot-check" aria-hidden="true"></i>
+              </span>
+              <span class="sps-stage-meta">
+                <strong>${s.title}</strong>
+                <span>${s.sub}</span>
+              </span>
             </button>
-          </div>
-          <div class="sps-custom-length" id="stack-custom-length" hidden>
-            <label for="stack-interval-days">Each sprint lasts</label>
-            <input type="number" id="stack-interval-days" class="form-input" value="14" min="1" max="365">
-            <span>days</span>
-          </div>
-        </section>
+          `).join('')}
+        </nav>
 
-        <section class="sps-step">
-          <header class="sps-step-head">
-            <span class="sps-step-num">2</span>
-            <div>
-              <h5>When and for which project?</h5>
-              <p>The next sprint starts the day after the previous one ends.</p>
-            </div>
-          </header>
-          <div class="sps-field-grid">
-            <div class="form-group">
-              <label class="form-label" for="stack-anchor-start"><i class="fa-regular fa-calendar"></i> First sprint starts on</label>
-              <input type="date" id="stack-anchor-start" class="form-input" value="${Utils.toDateInputValue(anchorDate)}">
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="stack-project"><i class="fa-regular fa-folder"></i> Project</label>
-              <select id="stack-project" class="form-select">
-                <option value="__all_projects__" ${defaultProj === '__all_projects__' ? 'selected' : ''}>All projects</option>
-                ${AppState.projects.map(p => `<option value="${esc(p.id)}" ${p.id === defaultProj ? 'selected' : ''}>${esc(p.name)} (${esc(p.key)})</option>`).join('')}
-              </select>
-            </div>
-          </div>
-        </section>
+        <!-- Slideshow Stage Viewport -->
+        <div class="sps-slides-viewport">
 
-        <section class="sps-step">
-          <header class="sps-step-head">
-            <span class="sps-step-num">3</span>
-            <div>
-              <h5>Name your sprints <span class="sps-count" id="stack-count-badge">${stackItems.length}</span></h5>
-              <p>Give each sprint a short, clear name. Adding a goal is optional but helps the team stay focused.</p>
+          <!-- STAGE 1: NUMBER OF DAYS IN EACH SPRINT -->
+          <section class="sps-slide is-active" data-stage="1" aria-label="Stage 1: Sprint length">
+            <header class="sps-slide-head">
+              <span class="sps-stage-eyebrow">Stage 1 of 3</span>
+              <h4>How many days should each sprint last?</h4>
+              <p>Pick a common rhythm below or enter the exact number of days. Every sprint in this plan will share this length.</p>
+            </header>
+
+            <div class="sps-length-grid" role="radiogroup" aria-label="Sprint length presets">
+              ${lengthOptions.map(o => `
+                <button type="button" class="sps-length-card ${o.days === 14 ? 'is-active' : ''}" role="radio"
+                  aria-checked="${o.days === 14 ? 'true' : 'false'}" data-interval-preset="${o.days}">
+                  <strong>${o.label}</strong>
+                  <span>${o.hint}</span>
+                </button>
+              `).join('')}
+              <button type="button" class="sps-length-card" role="radio" aria-checked="false" data-interval-preset="custom">
+                <strong>Custom</strong>
+                <span>Any 1–365 days</span>
+              </button>
             </div>
-          </header>
-          <div id="stack-sprints-rows" class="sps-rows"></div>
-          <button type="button" class="sps-add-row" id="btn-add-stack-row">
-            <i class="fa-solid fa-plus"></i> Add another sprint
-          </button>
-        </section>
 
-        <div class="sps-summary" id="stack-summary" aria-live="polite"></div>
+            <div class="sps-days-control">
+              <label class="sps-days-label" for="stack-interval-days">
+                <i class="fa-regular fa-clock"></i>
+                <span>Exact duration per sprint</span>
+              </label>
+              <div class="sps-days-stepper">
+                <button type="button" class="sps-days-btn" id="stack-days-minus" aria-label="Decrease sprint days by 1">
+                  <i class="fa-solid fa-minus"></i>
+                </button>
+                <input type="number" id="stack-interval-days" class="form-input sps-days-input" value="14" min="1" max="365" inputmode="numeric">
+                <button type="button" class="sps-days-btn" id="stack-days-plus" aria-label="Increase sprint days by 1">
+                  <i class="fa-solid fa-plus"></i>
+                </button>
+                <span class="sps-days-unit">days</span>
+              </div>
+              <span class="sps-days-summary" id="stack-days-readout">2 weeks (14 days) per sprint</span>
+            </div>
+          </section>
 
-        <label class="sps-toggle">
-          <input type="checkbox" id="stack-auto-schedule" checked>
-          <span class="sps-switch" aria-hidden="true"></span>
-          <span class="sps-toggle-text">
-            <strong>Run these sprints automatically</strong>
-            <span>Each sprint starts and ends on its dates by itself, and unfinished work moves on to the next sprint.</span>
-          </span>
-        </label>
+          <!-- STAGE 2: WHEN AND FOR WHICH PROJECT? -->
+          <section class="sps-slide" data-stage="2" aria-label="Stage 2: When and for which project" hidden>
+            <header class="sps-slide-head">
+              <span class="sps-stage-eyebrow">Stage 2 of 3</span>
+              <h4>When and for which project?</h4>
+              <p>Choose the start date for your first sprint and which project these sprints belong to. Subsequent sprints run back-to-back automatically.</p>
+            </header>
+
+            <div class="sps-field-grid">
+              <div class="form-group">
+                <label class="form-label" for="stack-anchor-start"><i class="fa-regular fa-calendar"></i> First sprint starts on</label>
+                <input type="date" id="stack-anchor-start" class="form-input" value="${Utils.toDateInputValue(anchorDate)}">
+                <div class="sps-quick-dates">
+                  <button type="button" class="sps-mini-chip" data-quick-date="today">Today</button>
+                  <button type="button" class="sps-mini-chip" data-quick-date="next-monday">Next Monday</button>
+                  <button type="button" class="sps-mini-chip" data-quick-date="recommended">Recommended</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="stack-project"><i class="fa-regular fa-folder"></i> Project</label>
+                <select id="stack-project" class="form-select">
+                  <option value="__all_projects__" ${defaultProj === '__all_projects__' ? 'selected' : ''}>All projects (shared cycle)</option>
+                  ${AppState.projects.map(p => `<option value="${esc(p.id)}" ${p.id === defaultProj ? 'selected' : ''}>${esc(p.name)} (${esc(p.key)})</option>`).join('')}
+                </select>
+                <span class="sps-field-hint">You can link tasks from the selected project — or across all projects — to these sprints.</span>
+              </div>
+            </div>
+
+            <div class="sps-stage2-preview" id="stack-stage2-preview" aria-live="polite"></div>
+          </section>
+
+          <!-- STAGE 3: DIRECT ENTRY OR IMPORT FROM EXCEL -->
+          <section class="sps-slide" data-stage="3" aria-label="Stage 3: Sprint names and descriptions" hidden>
+            <header class="sps-slide-head">
+              <span class="sps-stage-eyebrow">Stage 3 of 3</span>
+              <h4>Add sprint names &amp; descriptions <span class="sps-count" id="stack-count-badge">${stackItems.length}</span></h4>
+              <p>Choose whether to type your sprints directly or import their names and descriptions from an Excel spreadsheet.</p>
+            </header>
+
+            <!-- Two-option selector -->
+            <div class="sps-mode-grid" role="tablist" aria-label="Choose how to enter sprints">
+              <button type="button" class="sps-mode-card is-active" role="tab" id="sps-tab-manual"
+                aria-selected="true" aria-controls="sps-panel-manual" data-entry-mode="manual">
+                <span class="sps-mode-icon"><i class="fa-solid fa-pen-to-square"></i></span>
+                <span class="sps-mode-copy">
+                  <strong>Direct Entry</strong>
+                  <span>Type sprint names and descriptions right here</span>
+                </span>
+                <span class="sps-mode-check" aria-hidden="true"><i class="fa-solid fa-circle-check"></i></span>
+              </button>
+
+              <button type="button" class="sps-mode-card" role="tab" id="sps-tab-excel"
+                aria-selected="false" aria-controls="sps-panel-excel" data-entry-mode="excel">
+                <span class="sps-mode-icon is-excel"><i class="fa-solid fa-file-excel"></i></span>
+                <span class="sps-mode-copy">
+                  <strong>Import from Excel</strong>
+                  <span>Upload .xlsx, .xls, or .csv with a sample template</span>
+                </span>
+                <span class="sps-mode-check" aria-hidden="true"><i class="fa-solid fa-circle-check"></i></span>
+              </button>
+            </div>
+
+            <!-- Option A: Direct Entry Panel -->
+            <div class="sps-entry-panel" id="sps-panel-manual" role="tabpanel" aria-labelledby="sps-tab-manual">
+              <div class="sps-inline-imported-note" id="sps-manual-import-note" hidden></div>
+              <div id="stack-sprints-rows" class="sps-rows"></div>
+              <button type="button" class="sps-add-row" id="btn-add-stack-row">
+                <i class="fa-solid fa-plus"></i> Add another sprint
+              </button>
+            </div>
+
+            <!-- Option B: Excel Import Panel -->
+            <div class="sps-entry-panel" id="sps-panel-excel" role="tabpanel" aria-labelledby="sps-tab-excel" hidden>
+              <div class="sps-template-card">
+                <div class="sps-template-top">
+                  <div class="sps-template-head">
+                    <strong><i class="fa-solid fa-table"></i> Sample Excel Format</strong>
+                    <span class="sps-template-badge">2 columns</span>
+                  </div>
+                  <div class="sps-template-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-download-sample-excel">
+                      <i class="fa-solid fa-file-arrow-down"></i> Download Sample Excel (.xlsx)
+                    </button>
+                  </div>
+                </div>
+                <p>Put <strong>Sprint Name</strong> in column A (required) and <strong>Description</strong> in column B (optional — <em>Goal</em>, <em>Notes</em>, and <em>Summary</em> headers also work). Dates are calculated automatically.</p>
+                <table class="sps-mini-table" aria-label="Sample Excel columns">
+                  <thead>
+                    <tr><th>Sprint Name</th><th>Description</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td>Sprint ${baseNum} — Discovery &amp; Setup</td><td>Finalize requirements and core priorities</td></tr>
+                    <tr><td>Sprint ${baseNum + 1} — Core Build</td><td>Deliver primary user workflows</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="sps-import-controls">
+                <span class="sps-import-label">When importing:</span>
+                <div class="sps-import-strategy" role="radiogroup" aria-label="Import behavior">
+                  <button type="button" class="sps-strategy-chip is-active" role="radio" aria-checked="true" data-import-strategy="replace">
+                    Replace current list
+                  </button>
+                  <button type="button" class="sps-strategy-chip" role="radio" aria-checked="false" data-import-strategy="append">
+                    Append to current list
+                  </button>
+                </div>
+              </div>
+
+              <div class="sps-dropzone" id="sps-excel-dropzone" tabindex="0" role="button" aria-label="Upload Excel or CSV file">
+                <input type="file" id="sps-excel-file-input" accept=".xlsx,.xls,.csv" hidden>
+                <div class="sps-dropzone-icon"><i class="fa-solid fa-cloud-arrow-up"></i></div>
+                <div class="sps-dropzone-text">
+                  <strong>Drop your Excel file here or <span class="sps-dropzone-link">browse</span></strong>
+                  <span>Supports .xlsx, .xls, and .csv files up to 10 MB</span>
+                </div>
+              </div>
+
+              <div class="sps-import-status" id="sps-import-status" aria-live="polite" hidden></div>
+              <div class="sps-import-preview" id="sps-import-preview" hidden></div>
+            </div>
+
+            <div class="sps-summary" id="stack-summary" aria-live="polite"></div>
+
+            <label class="sps-toggle">
+              <input type="checkbox" id="stack-auto-schedule" checked>
+              <span class="sps-switch" aria-hidden="true"></span>
+              <span class="sps-toggle-text">
+                <strong>Run these sprints automatically</strong>
+                <span>Each sprint starts and ends on its dates by itself, and unfinished work moves on to the next sprint.</span>
+              </span>
+            </label>
+          </section>
+
+        </div>
+
+        <!-- Hidden slide progress dots synced in footer -->
+        <div id="sps-slide-dots-meta" data-current-stage="1" hidden></div>
       </div>
     `;
 
@@ -1283,241 +1680,834 @@ const BacklogView = {
       ? `<i class="fa-solid fa-check"></i> Close current &amp; create ${n} sprint${n === 1 ? '' : 's'}`
       : `<i class="fa-solid fa-check"></i> Create ${n} sprint${n === 1 ? '' : 's'}`;
 
-    Modal.open({
-      title: `<i class="fa-solid fa-calendar-plus"></i> Plan Upcoming Sprints`,
-      body: modalBody,
-      size: 'lg',
-      footerButtons: [
-        { text: 'Cancel', class: 'btn-secondary', onClick: () => Modal.close() },
-        {
-          text: primaryLabel(stackItems.length),
-          class: 'btn-primary',
-          onClick: () => {
-            const root = document.getElementById('sp-stack-modal-root');
-            if (!root) return;
+    const rootReady = () => document.getElementById('sp-stack-modal-root');
 
-            const intervalDays = Math.max(1, Number(root.querySelector('#stack-interval-days').value) || 14);
-            const anchorVal = root.querySelector('#stack-anchor-start').value;
-            const projVal = root.querySelector('#stack-project').value;
-            const autoSchedule = root.querySelector('#stack-auto-schedule').checked;
-            const projectId = projVal === '__all_projects__' ? null : projVal;
+    const getIntervalValue = () => {
+      const root = rootReady();
+      const input = root ? root.querySelector('#stack-interval-days') : null;
+      const raw = Number(input ? input.value : 14);
+      return Number.isFinite(raw) ? Math.min(365, Math.max(1, Math.round(raw))) : 14;
+    };
 
-            const rowEls = Array.from(root.querySelectorAll('.sp-stack-row'));
-            if (rowEls.length === 0) {
-              Toast.warning('Add at least one sprint to your plan.');
-              return;
-            }
-
-            const baseStart = anchorVal ? new Date(anchorVal + 'T00:00:00') : new Date();
-            const specs = [];
-
-            for (let i = 0; i < rowEls.length; i++) {
-              const nameInput = rowEls[i].querySelector('.stack-row-name');
-              const goalInput = rowEls[i].querySelector('.stack-row-goal');
-              const customName = nameInput ? nameInput.value.trim() : '';
-              if (!customName) {
-                rowEls[i].classList.add('is-invalid');
-                Toast.warning(`Sprint ${i + 1} needs a name.`);
-                if (nameInput) nameInput.focus();
-                return;
-              }
-              const sDate = new Date(baseStart.getTime() + i * intervalDays * 86400000);
-              const eDate = new Date(sDate.getTime() + intervalDays * 86400000);
-
-              specs.push({
-                name: customName,
-                goal: goalInput ? goalInput.value.trim() : '',
-                projectId,
-                startDate: sDate.toISOString(),
-                endDate: eDate.toISOString(),
-                intervalDays,
-                autoSchedule,
-                status: 'planned'
-              });
-            }
-
-            const created = AppState.createSprintStack(specs);
-
-            if (completeSprintIdAfterStack && created.length > 0) {
-              AppState.completeSprint(completeSprintIdAfterStack, created[0].id, {
-                forceActivateNext: true
-              });
-            }
-
-            Modal.close();
-          }
-        }
-      ]
-    });
-
-    setTimeout(() => {
-      const root = document.getElementById('sp-stack-modal-root');
+    const submitStack = () => {
+      const root = rootReady();
       if (!root) return;
 
-      const intervalInput = root.querySelector('#stack-interval-days');
-      const customWrap = root.querySelector('#stack-custom-length');
-      const anchorInput = root.querySelector('#stack-anchor-start');
-      const rowsContainer = root.querySelector('#stack-sprints-rows');
-      const countBadge = root.querySelector('#stack-count-badge');
-      const summaryEl = root.querySelector('#stack-summary');
-      const addRowBtn = root.querySelector('#btn-add-stack-row');
-      const autoInput = root.querySelector('#stack-auto-schedule');
-      const primaryBtn = Modal.footerEl ? Modal.footerEl.querySelector('.btn-primary') : null;
-
-      const lengthText = (days) => {
-        if (days % 7 === 0) {
-          const w = days / 7;
-          return `${w} week${w === 1 ? '' : 's'}`;
-        }
-        return `${days} day${days === 1 ? '' : 's'}`;
-      };
-
-      const syncFromDOM = () => {
-        const currentRows = rowsContainer.querySelectorAll('.sp-stack-row');
+      if (entryMode === 'manual') {
+        const currentRows = root.querySelectorAll('.sp-stack-row');
         if (currentRows.length > 0) {
           stackItems = Array.from(currentRows).map(r => ({
             name: r.querySelector('.stack-row-name')?.value || '',
             goal: r.querySelector('.stack-row-goal')?.value || ''
           }));
         }
-      };
+      }
 
-      const computeWindows = () => {
-        const intervalDays = Math.max(1, Number(intervalInput.value) || 14);
-        const anchorVal = anchorInput.value;
-        const baseStart = anchorVal ? new Date(anchorVal + 'T00:00:00') : new Date();
-        return stackItems.map((_, idx) => {
-          const sDate = new Date(baseStart.getTime() + idx * intervalDays * 86400000);
-          const eDate = new Date(sDate.getTime() + intervalDays * 86400000);
-          return {
-            startLabel: Utils.formatDate(sDate.toISOString()),
-            endLabel: Utils.formatDate(eDate.toISOString()),
-            intervalDays
-          };
-        });
-      };
+      const intervalDays = getIntervalValue();
+      const anchorVal = root.querySelector('#stack-anchor-start')?.value || '';
+      if (!anchorVal) {
+        goToStage(2);
+        Toast.warning('Please pick a start date for the first sprint.');
+        root.querySelector('#stack-anchor-start')?.focus();
+        return;
+      }
 
-      const renderSummary = () => {
-        const windows = computeWindows();
-        const n = stackItems.length;
-        if (countBadge) countBadge.textContent = String(n);
-        if (primaryBtn) primaryBtn.innerHTML = primaryLabel(n);
-        if (!summaryEl || !windows.length) return;
-        const first = windows[0];
-        const last = windows[windows.length - 1];
-        summaryEl.innerHTML = `
-          <i class="fa-solid fa-wand-magic-sparkles"></i>
-          <span>
-            You're planning <strong>${n} sprint${n === 1 ? '' : 's'}</strong> of
-            <strong>${lengthText(first.intervalDays)}</strong> each, running from
-            <strong>${esc(first.startLabel)}</strong> to <strong>${esc(last.endLabel)}</strong>.
-            ${autoInput && autoInput.checked ? 'They will start and finish automatically.' : 'You will start and finish each sprint yourself.'}
-          </span>
-        `;
-      };
+      const projVal = root.querySelector('#stack-project')?.value || '__all_projects__';
+      const autoSchedule = !!root.querySelector('#stack-auto-schedule')?.checked;
+      const projectId = projVal === '__all_projects__' ? null : projVal;
 
-      const renderRows = () => {
-        const windows = computeWindows();
+      if (stackItems.length === 0) {
+        Toast.warning('Add at least one sprint (or import an Excel sheet) before creating.');
+        return;
+      }
 
-        rowsContainer.innerHTML = stackItems.map((item, idx) => {
-          const w = windows[idx];
-          return `
-            <div class="sp-stack-row sps-row" data-stack-index="${idx}">
-              <span class="sps-row-num" aria-hidden="true">${idx + 1}</span>
-              <div class="sps-row-fields">
-                <div class="sps-row-top">
-                  <label class="sr-only" for="stack-row-name-${idx}">Sprint ${idx + 1} name</label>
-                  <input type="text" id="stack-row-name-${idx}" class="form-input stack-row-name" value="${esc(item.name)}" placeholder="e.g. Sprint ${baseNum + idx} — Checkout redesign" required>
-                  <span class="sps-row-dates" data-stack-window="${idx}">
-                    <i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} – ${esc(w.endLabel)}
-                  </span>
-                </div>
-                <label class="sr-only" for="stack-row-goal-${idx}">Sprint ${idx + 1} goal</label>
-                <input type="text" id="stack-row-goal-${idx}" class="form-input stack-row-goal" value="${esc(item.goal)}" placeholder="What should this sprint achieve? (optional)">
-              </div>
-              <button type="button" class="sps-row-remove" data-remove-stack-idx="${idx}"
-                title="${stackItems.length <= 1 ? 'You need at least one sprint' : 'Remove this sprint'}"
-                aria-label="Remove sprint ${idx + 1}" ${stackItems.length <= 1 ? 'disabled' : ''}>
-                <i class="fa-regular fa-trash-can"></i>
-              </button>
-            </div>
-          `;
-        }).join('');
-
-        rowsContainer.querySelectorAll('.stack-row-name').forEach(input => {
-          input.addEventListener('input', () => input.closest('.sp-stack-row')?.classList.remove('is-invalid'));
-        });
-
-        rowsContainer.querySelectorAll('[data-remove-stack-idx]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            if (stackItems.length <= 1) return;
-            syncFromDOM();
-            const idx = Number(btn.dataset.removeStackIdx);
-            stackItems.splice(idx, 1);
-            renderRows();
-          });
-        });
-
-        renderSummary();
-      };
-
-      const updateWindowBadgesOnly = () => {
-        const windows = computeWindows();
-        rowsContainer.querySelectorAll('.sp-stack-row').forEach((row, idx) => {
-          const w = windows[idx];
-          if (!w) return;
-          const badge = row.querySelector('[data-stack-window]');
-          if (badge) badge.innerHTML = `<i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} – ${esc(w.endLabel)}`;
-        });
-        renderSummary();
-      };
-
-      const setActiveCard = (key) => {
-        root.querySelectorAll('[data-interval-preset]').forEach(card => {
-          const active = card.dataset.intervalPreset === String(key);
-          card.classList.toggle('is-active', active);
-          card.setAttribute('aria-checked', active ? 'true' : 'false');
-        });
-      };
-
-      intervalInput.addEventListener('input', updateWindowBadgesOnly);
-      anchorInput.addEventListener('change', updateWindowBadgesOnly);
-      if (autoInput) autoInput.addEventListener('change', renderSummary);
-
-      root.querySelectorAll('[data-interval-preset]').forEach(card => {
-        card.addEventListener('click', () => {
-          const preset = card.dataset.intervalPreset;
-          setActiveCard(preset);
-          if (preset === 'custom') {
-            customWrap.hidden = false;
-            intervalInput.focus();
-            intervalInput.select();
-          } else {
-            customWrap.hidden = true;
-            intervalInput.value = String(Number(preset) || 14);
+      const missingIdx = stackItems.findIndex(item => !String(item.name || '').trim());
+      if (missingIdx !== -1) {
+        setEntryMode('manual');
+        const rowsContainer = root.querySelector('#stack-sprints-rows');
+        const rowEl = rowsContainer ? rowsContainer.querySelector(`[data-stack-index="${missingIdx}"]`) : null;
+        if (rowEl) {
+          rowEl.classList.add('is-invalid');
+          const nameInput = rowEl.querySelector('.stack-row-name');
+          if (nameInput) {
+            nameInput.focus();
+            nameInput.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
           }
-          updateWindowBadgesOnly();
-        });
+        }
+        Toast.warning(`Sprint ${missingIdx + 1} needs a name.`);
+        return;
+      }
+
+      const baseStart = parseLocalDate(anchorVal);
+      const specs = stackItems.map((item, i) => {
+        const sDate = addLocalDays(baseStart, i * intervalDays);
+        const eDate = addLocalDays(baseStart, (i + 1) * intervalDays);
+        return {
+          name: item.name.trim(),
+          goal: String(item.goal || '').trim(),
+          projectId,
+          startDate: sDate.toISOString(),
+          endDate: eDate.toISOString(),
+          intervalDays,
+          autoSchedule,
+          status: 'planned'
+        };
       });
 
-      if (addRowBtn) {
-        addRowBtn.addEventListener('click', () => {
-          syncFromDOM();
-          const nextIdx = stackItems.length;
-          stackItems.push({ name: `Sprint ${baseNum + nextIdx}`, goal: '' });
-          renderRows();
-          const nameInputs = rowsContainer.querySelectorAll('.stack-row-name');
-          if (nameInputs.length > 0) {
-            const last = nameInputs[nameInputs.length - 1];
-            last.focus();
-            last.select();
-            last.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-          }
+      const created = AppState.createSprintStack(specs);
+
+      if (completeSprintIdAfterStack && created.length > 0) {
+        AppState.completeSprint(completeSprintIdAfterStack, created[0].id, {
+          forceActivateNext: true
         });
       }
 
+      Modal.close();
+    };
+
+    Modal.open({
+      title: `<i class="fa-solid fa-calendar-plus"></i> Plan Upcoming Sprints`,
+      body: modalBody,
+      size: 'lg',
+      footerButtons: [
+        { text: 'Cancel', class: 'btn-secondary sps-btn-cancel', onClick: () => Modal.close() },
+        { text: '<i class="fa-solid fa-arrow-left"></i> Back', class: 'btn-secondary sps-btn-back', onClick: () => goToStage(currentStage - 1) },
+        { text: 'Next <i class="fa-solid fa-arrow-right"></i>', class: 'btn-primary sps-btn-next', onClick: () => advanceStage() },
+        { text: primaryLabel(stackItems.length), class: 'btn-primary sps-btn-submit', onClick: () => submitStack() }
+      ]
+    });
+
+    const root = document.getElementById('sp-stack-modal-root');
+    if (!root) return;
+
+    const stepperFill = root.querySelector('#sps-stepper-fill');
+    const stageTabs = Array.from(root.querySelectorAll('[data-go-stage]'));
+    const slides = Array.from(root.querySelectorAll('.sps-slide[data-stage]'));
+
+    const intervalInput = root.querySelector('#stack-interval-days');
+    const daysMinusBtn = root.querySelector('#stack-days-minus');
+    const daysPlusBtn = root.querySelector('#stack-days-plus');
+    const daysReadout = root.querySelector('#stack-days-readout');
+
+    const anchorInput = root.querySelector('#stack-anchor-start');
+    const projectSelect = root.querySelector('#stack-project');
+    const stage2Preview = root.querySelector('#stack-stage2-preview');
+
+    const rowsContainer = root.querySelector('#stack-sprints-rows');
+    const countBadge = root.querySelector('#stack-count-badge');
+    const summaryEl = root.querySelector('#stack-summary');
+    const addRowBtn = root.querySelector('#btn-add-stack-row');
+    const autoInput = root.querySelector('#stack-auto-schedule');
+    const manualImportNote = root.querySelector('#sps-manual-import-note');
+
+    const manualPanel = root.querySelector('#sps-panel-manual');
+    const excelPanel = root.querySelector('#sps-panel-excel');
+    const modeTabs = Array.from(root.querySelectorAll('[data-entry-mode]'));
+
+    const downloadSampleBtn = root.querySelector('#btn-download-sample-excel');
+    const dropzone = root.querySelector('#sps-excel-dropzone');
+    const fileInput = root.querySelector('#sps-excel-file-input');
+    const importStatusEl = root.querySelector('#sps-import-status');
+    const importPreviewEl = root.querySelector('#sps-import-preview');
+    const strategyChips = Array.from(root.querySelectorAll('[data-import-strategy]'));
+
+    const backBtn = Modal.footerEl ? Modal.footerEl.querySelector('.sps-btn-back') : null;
+    const nextBtn = Modal.footerEl ? Modal.footerEl.querySelector('.sps-btn-next') : null;
+    const submitBtn = Modal.footerEl ? Modal.footerEl.querySelector('.sps-btn-submit') : null;
+
+    // Insert compact slideshow dots indicator in modal footer
+    let dotsWrap = null;
+    if (Modal.footerEl) {
+      dotsWrap = document.createElement('div');
+      dotsWrap.className = 'sps-footer-dots';
+      dotsWrap.setAttribute('aria-hidden', 'true');
+      dotsWrap.innerHTML = stages.map(s => `<span class="sps-footer-dot ${s.num === 1 ? 'is-active' : ''}" data-dot-stage="${s.num}"></span>`).join('');
+      const cancelBtn = Modal.footerEl.querySelector('.sps-btn-cancel');
+      if (cancelBtn && cancelBtn.nextSibling) {
+        Modal.footerEl.insertBefore(dotsWrap, cancelBtn.nextSibling);
+      } else {
+        Modal.footerEl.appendChild(dotsWrap);
+      }
+    }
+
+    const syncFromDOM = () => {
+      const currentRows = rowsContainer.querySelectorAll('.sp-stack-row');
+      if (currentRows.length > 0 && entryMode === 'manual') {
+        stackItems = Array.from(currentRows).map(r => ({
+          name: r.querySelector('.stack-row-name')?.value || '',
+          goal: r.querySelector('.stack-row-goal')?.value || ''
+        }));
+      }
+    };
+
+    const computeWindows = (items = stackItems) => {
+      const intervalDays = getIntervalValue();
+      const baseStart = parseLocalDate(anchorInput.value);
+      return items.map((_, idx) => {
+        const sDate = addLocalDays(baseStart, idx * intervalDays);
+        const eDate = addLocalDays(baseStart, (idx + 1) * intervalDays);
+        return {
+          startLabel: Utils.formatDate(sDate.toISOString()),
+          endLabel: Utils.formatDate(eDate.toISOString()),
+          intervalDays
+        };
+      });
+    };
+
+    const getSelectedProjectMeta = () => {
+      const val = projectSelect.value;
+      if (!val || val === '__all_projects__') {
+        return { name: 'All projects', color: 'var(--sp-brand)' };
+      }
+      const proj = (AppState.projects || []).find(p => p.id === val);
+      return proj
+        ? { name: `${proj.name} (${proj.key})`, color: proj.color || 'var(--sp-brand)' }
+        : { name: 'All projects', color: 'var(--sp-brand)' };
+    };
+
+    const setActiveLengthCard = (days) => {
+      const matchesPreset = [7, 14, 21, 28].includes(days);
+      root.querySelectorAll('[data-interval-preset]').forEach(card => {
+        const preset = card.dataset.intervalPreset;
+        const active = matchesPreset ? preset === String(days) : preset === 'custom';
+        card.classList.toggle('is-active', active);
+        card.setAttribute('aria-checked', active ? 'true' : 'false');
+      });
+    };
+
+    const updateDaysUI = () => {
+      const raw = Number(intervalInput.value);
+      const valid = Number.isFinite(raw) && raw >= 1 && raw <= 365;
+      const days = valid ? Math.round(raw) : 14;
+      setActiveLengthCard(valid ? days : 'custom');
+      if (daysReadout) {
+        daysReadout.textContent = valid
+          ? `${lengthText(days)} per sprint`
+          : 'Enter a whole number between 1 and 365';
+        daysReadout.classList.toggle('is-error', !valid);
+      }
+      renderStage2Preview();
+      if (currentStage === 3) {
+        updateWindowBadgesOnly();
+        renderImportPreview();
+      }
+    };
+
+    const renderStage2Preview = () => {
+      if (!stage2Preview) return;
+      const intervalDays = getIntervalValue();
+      const baseStart = parseLocalDate(anchorInput.value);
+      const firstEnd = addLocalDays(baseStart, intervalDays);
+      const proj = getSelectedProjectMeta();
+      const dateStr = anchorInput.value
+        ? `${Utils.formatDate(baseStart.toISOString())} – ${Utils.formatDate(firstEnd.toISOString())}`
+        : 'Pick a start date above';
+
+      stage2Preview.innerHTML = `
+        <div class="sps-preview-pill">
+          <i class="fa-regular fa-clock"></i>
+          <div>
+            <span>Sprint length</span>
+            <strong>${esc(lengthText(intervalDays))}</strong>
+          </div>
+        </div>
+        <div class="sps-preview-pill">
+          <i class="fa-regular fa-calendar-check"></i>
+          <div>
+            <span>First sprint window</span>
+            <strong>${esc(dateStr)}</strong>
+          </div>
+        </div>
+        <div class="sps-preview-pill">
+          <span class="sps-proj-dot" style="background:${esc(proj.color)};"></span>
+          <div>
+            <span>Project scope</span>
+            <strong>${esc(proj.name)}</strong>
+          </div>
+        </div>
+      `;
+    };
+
+    const renderSummary = () => {
+      const windows = computeWindows();
+      const n = stackItems.length;
+      if (countBadge) countBadge.textContent = String(n);
+      if (submitBtn) submitBtn.innerHTML = primaryLabel(n);
+      if (!summaryEl) return;
+
+      if (n === 0) {
+        summaryEl.innerHTML = `
+          <i class="fa-solid fa-circle-info"></i>
+          <span>No sprints added yet. Type a sprint in Direct Entry or upload an Excel file above.</span>
+        `;
+        return;
+      }
+
+      const first = windows[0];
+      const last = windows[windows.length - 1];
+      const proj = getSelectedProjectMeta();
+      summaryEl.innerHTML = `
+        <i class="fa-solid fa-wand-magic-sparkles"></i>
+        <span>
+          You're planning <strong>${n} sprint${n === 1 ? '' : 's'}</strong> of
+          <strong>${esc(lengthText(first.intervalDays))}</strong> each for
+          <strong>${esc(proj.name)}</strong>, running from
+          <strong>${esc(first.startLabel)}</strong> to <strong>${esc(last.endLabel)}</strong>.
+          ${autoInput && autoInput.checked ? 'They will start and finish automatically.' : 'You will start and finish each sprint yourself.'}
+        </span>
+      `;
+    };
+
+    const renderManualImportNote = () => {
+      if (!manualImportNote) return;
+      if (!importMeta || !importMeta.importedItems || !importMeta.importedItems.length) {
+        manualImportNote.hidden = true;
+        manualImportNote.innerHTML = '';
+        return;
+      }
+      manualImportNote.hidden = false;
+      manualImportNote.innerHTML = `
+        <i class="fa-solid fa-file-excel"></i>
+        <span>Loaded <strong>${importMeta.importedItems.length}</strong> sprint${importMeta.importedItems.length === 1 ? '' : 's'} from <strong>${esc(importMeta.fileName)}</strong> (${importStrategy === 'append' ? 'appended' : 'replaced'}). You can edit them directly below.</span>
+        <button type="button" class="sps-link-btn" id="btn-jump-excel-tab">Import options</button>
+      `;
+      const jumpBtn = manualImportNote.querySelector('#btn-jump-excel-tab');
+      if (jumpBtn) jumpBtn.addEventListener('click', () => setEntryMode('excel'));
+    };
+
+    const renderRows = () => {
+      const windows = computeWindows();
+      rowsContainer.innerHTML = stackItems.map((item, idx) => {
+        const w = windows[idx];
+        return `
+          <div class="sp-stack-row sps-row" data-stack-index="${idx}">
+            <span class="sps-row-num" aria-hidden="true">${idx + 1}</span>
+            <div class="sps-row-fields">
+              <div class="sps-row-top">
+                <label class="sr-only" for="stack-row-name-${idx}">Sprint ${idx + 1} name</label>
+                <input type="text" id="stack-row-name-${idx}" class="form-input stack-row-name" value="${esc(item.name)}" placeholder="e.g. Sprint ${baseNum + idx} — Checkout redesign" required>
+                <span class="sps-row-dates" data-stack-window="${idx}">
+                  <i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} – ${esc(w.endLabel)}
+                </span>
+              </div>
+              <label class="sr-only" for="stack-row-goal-${idx}">Sprint ${idx + 1} description</label>
+              <input type="text" id="stack-row-goal-${idx}" class="form-input stack-row-goal" value="${esc(item.goal)}" placeholder="Description or goal for this sprint (optional)">
+            </div>
+            <button type="button" class="sps-row-remove" data-remove-stack-idx="${idx}"
+              title="${stackItems.length <= 1 ? 'You need at least one sprint' : 'Remove this sprint'}"
+              aria-label="Remove sprint ${idx + 1}" ${stackItems.length <= 1 ? 'disabled' : ''}>
+              <i class="fa-regular fa-trash-can"></i>
+            </button>
+          </div>
+        `;
+      }).join('');
+
+      rowsContainer.querySelectorAll('.stack-row-name').forEach(input => {
+        input.addEventListener('input', () => input.closest('.sp-stack-row')?.classList.remove('is-invalid'));
+      });
+
+      rowsContainer.querySelectorAll('[data-remove-stack-idx]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (stackItems.length <= 1) return;
+          syncFromDOM();
+          const idx = Number(btn.dataset.removeStackIdx);
+          stackItems.splice(idx, 1);
+          renderRows();
+        });
+      });
+
+      renderManualImportNote();
+      renderSummary();
+    };
+
+    const updateWindowBadgesOnly = () => {
+      const windows = computeWindows();
+      rowsContainer.querySelectorAll('.sp-stack-row').forEach((row, idx) => {
+        const w = windows[idx];
+        if (!w) return;
+        const badge = row.querySelector('[data-stack-window]');
+        if (badge) badge.innerHTML = `<i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} – ${esc(w.endLabel)}`;
+      });
+      renderSummary();
+    };
+
+    const setImportStatus = (tone, messageHTML) => {
+      if (!importStatusEl) return;
+      if (!messageHTML) {
+        importStatusEl.hidden = true;
+        importStatusEl.innerHTML = '';
+        importStatusEl.className = 'sps-import-status';
+        return;
+      }
+      importStatusEl.hidden = false;
+      importStatusEl.className = `sps-import-status is-${tone}`;
+      importStatusEl.innerHTML = messageHTML;
+    };
+
+    const applyImportedSheet = (sheetIdx) => {
+      if (!importMeta || !importMeta.sheets[sheetIdx]) return;
+      const sheet = importMeta.sheets[sheetIdx];
+      const parsed = this._extractSprintsFromSheetRows(sheet.rows);
+
+      if (parsed.items.length === 0) {
+        importMeta.selectedSheetIdx = sheetIdx;
+        importMeta.importedItems = [];
+        importMeta.hasHeader = parsed.hasHeader;
+        importMeta.skippedMissingName = parsed.skippedMissingName;
+        setImportStatus('warning', `<i class="fa-solid fa-triangle-exclamation"></i><span>No sprints with a name were found in <strong>${esc(sheet.name)}</strong>. Check that column A contains sprint names or try another sheet.</span>`);
+        renderImportPreview();
+        return;
+      }
+
+      importMeta.selectedSheetIdx = sheetIdx;
+      importMeta.importedItems = parsed.items;
+      importMeta.hasHeader = parsed.hasHeader;
+      importMeta.skippedMissingName = parsed.skippedMissingName;
+      importMeta.nameHeader = parsed.nameHeader;
+      importMeta.descHeader = parsed.descHeader;
+
+      const backup = importMeta.preImportBackup || [];
+      stackItems = importStrategy === 'append'
+        ? [...backup.map(x => ({ ...x })), ...parsed.items.map(x => ({ ...x }))]
+        : parsed.items.map(x => ({ ...x }));
+
+      const warnBits = [];
+      if (!parsed.hasHeader) warnBits.push('no header row detected, used columns A &amp; B');
+      if (parsed.skippedMissingName > 0) warnBits.push(`${parsed.skippedMissingName} row${parsed.skippedMissingName === 1 ? '' : 's'} skipped for missing name`);
+
+      setImportStatus(
+        'success',
+        `<i class="fa-solid fa-circle-check"></i><span>Imported <strong>${parsed.items.length} sprint${parsed.items.length === 1 ? '' : 's'}</strong> from <strong>${esc(importMeta.fileName)}</strong>${warnBits.length ? ` (${warnBits.join(' · ')})` : ''}. Ready to create or fine-tune in Direct Entry.</span>`
+      );
+
       renderRows();
-    }, 30);
+      renderImportPreview();
+    };
+
+    const renderImportPreview = () => {
+      if (!importPreviewEl) return;
+      if (!importMeta) {
+        importPreviewEl.hidden = true;
+        importPreviewEl.innerHTML = '';
+        return;
+      }
+
+      const activeItems = importMeta.importedItems || [];
+      const sheetOptions = importMeta.sheets.length > 1
+        ? `<label class="sps-sheet-picker">
+            <span>Sheet:</span>
+            <select id="sps-sheet-select" class="form-select">
+              ${importMeta.sheets.map((s, idx) => `<option value="${idx}" ${idx === importMeta.selectedSheetIdx ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+            </select>
+          </label>`
+        : '';
+
+      const previewWindows = computeWindows(activeItems);
+      const startOffset = importStrategy === 'append' ? (importMeta.preImportBackup || []).length : 0;
+      const offsetWindows = computeWindows(stackItems);
+
+      importPreviewEl.hidden = false;
+      importPreviewEl.innerHTML = `
+        <div class="sps-preview-head">
+          <div class="sps-preview-file">
+            <i class="fa-solid fa-file-excel"></i>
+            <strong>${esc(importMeta.fileName)}</strong>
+            <span class="sps-count">${activeItems.length}</span>
+          </div>
+          <div class="sps-preview-actions">
+            ${sheetOptions}
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-review-in-manual">
+              <i class="fa-solid fa-pen"></i> Edit in Direct Entry
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-undo-excel-import" title="Remove imported sprints and restore previous list">
+              <i class="fa-solid fa-rotate-left"></i> Undo Import
+            </button>
+          </div>
+        </div>
+        ${activeItems.length > 0 ? `
+          <div class="sps-preview-table-wrap">
+            <table class="sps-preview-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Sprint Name</th>
+                  <th>Description</th>
+                  <th>Scheduled Dates</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${activeItems.map((item, idx) => {
+                  const w = offsetWindows[startOffset + idx] || previewWindows[idx];
+                  return `
+                    <tr>
+                      <td class="is-num">${startOffset + idx + 1}</td>
+                      <td class="is-name">${esc(item.name)}</td>
+                      <td class="is-desc">${item.goal ? esc(item.goal) : '<span class="sps-muted">—</span>'}</td>
+                      <td class="is-dates">${w ? `${esc(w.startLabel)} – ${esc(w.endLabel)}` : ''}</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+      `;
+
+      const sheetSelect = importPreviewEl.querySelector('#sps-sheet-select');
+      if (sheetSelect) {
+        sheetSelect.addEventListener('change', () => applyImportedSheet(Number(sheetSelect.value) || 0));
+      }
+
+      const reviewBtn = importPreviewEl.querySelector('#btn-review-in-manual');
+      if (reviewBtn) {
+        reviewBtn.addEventListener('click', () => setEntryMode('manual'));
+      }
+
+      const undoBtn = importPreviewEl.querySelector('#btn-undo-excel-import');
+      if (undoBtn) {
+        undoBtn.addEventListener('click', () => {
+          if (importMeta && Array.isArray(importMeta.preImportBackup) && importMeta.preImportBackup.length > 0) {
+            stackItems = importMeta.preImportBackup.map(x => ({ ...x }));
+          }
+          importMeta = null;
+          if (fileInput) fileInput.value = '';
+          setImportStatus('info', '');
+          importStatusEl.hidden = true;
+          renderImportPreview();
+          renderRows();
+        });
+      }
+    };
+
+    const handleUploadedFile = async (file) => {
+      if (!file) return;
+      syncFromDOM();
+      const backup = importMeta && Array.isArray(importMeta.preImportBackup)
+        ? importMeta.preImportBackup.map(x => ({ ...x }))
+        : stackItems.map(x => ({ ...x }));
+
+      setImportStatus('loading', `<i class="fa-solid fa-spinner fa-spin"></i><span>Reading <strong>${esc(file.name)}</strong>…</span>`);
+      dropzone.classList.add('is-busy');
+
+      try {
+        const parsedBook = await this._parseSprintImportFile(file);
+        if (!root.isConnected) return;
+        // Prefer a sheet named "Sprints" or the first sheet containing valid sprint rows
+        let bestIdx = 0;
+        const sprintsTabIdx = parsedBook.sheets.findIndex(s => s.name.trim().toLowerCase() === 'sprints');
+        if (sprintsTabIdx !== -1 && this._extractSprintsFromSheetRows(parsedBook.sheets[sprintsTabIdx].rows).items.length > 0) {
+          bestIdx = sprintsTabIdx;
+        } else {
+          const firstValidIdx = parsedBook.sheets.findIndex(s => this._extractSprintsFromSheetRows(s.rows).items.length > 0);
+          if (firstValidIdx !== -1) bestIdx = firstValidIdx;
+        }
+
+        importMeta = {
+          fileName: parsedBook.fileName,
+          sheets: parsedBook.sheets,
+          selectedSheetIdx: bestIdx,
+          importedItems: [],
+          hasHeader: true,
+          skippedMissingName: 0,
+          preImportBackup: backup
+        };
+        applyImportedSheet(bestIdx);
+      } catch (err) {
+        console.warn('[SprintImport] Failed to parse uploaded spreadsheet:', err);
+        setImportStatus('error', `<i class="fa-solid fa-circle-exclamation"></i><span>${esc(err.message || 'Could not read that file. Please try the sample Excel template.')}</span>`);
+      } finally {
+        dropzone.classList.remove('is-busy');
+        if (fileInput) fileInput.value = '';
+      }
+    };
+
+    const setEntryMode = (mode) => {
+      if (mode !== 'manual' && mode !== 'excel') return;
+      if (entryMode === 'manual' && mode === 'excel') {
+        syncFromDOM();
+      }
+      entryMode = mode;
+
+      modeTabs.forEach(tab => {
+        const active = tab.dataset.entryMode === mode;
+        tab.classList.toggle('is-active', active);
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+
+      if (manualPanel) manualPanel.hidden = mode !== 'manual';
+      if (excelPanel) excelPanel.hidden = mode !== 'excel';
+
+      if (mode === 'manual') {
+        renderRows();
+      } else {
+        renderImportPreview();
+        renderSummary();
+      }
+    };
+
+    const updateStageUI = (direction = 'none') => {
+      const pct = ((currentStage - 1) / (stages.length - 1)) * 100;
+      if (stepperFill) stepperFill.style.width = `${pct}%`;
+
+      stageTabs.forEach(tab => {
+        const st = Number(tab.dataset.goStage);
+        const isActive = st === currentStage;
+        const isDone = st < currentStage;
+        tab.classList.toggle('is-active', isActive);
+        tab.classList.toggle('is-done', isDone);
+        tab.setAttribute('aria-current', isActive ? 'step' : 'false');
+      });
+
+      slides.forEach(slide => {
+        const st = Number(slide.dataset.stage);
+        const isActive = st === currentStage;
+        slide.classList.remove('is-enter-next', 'is-enter-prev', 'is-active');
+        if (isActive) {
+          slide.hidden = false;
+          // Force reflow so slide animation replays cleanly when switching stages
+          void slide.offsetWidth;
+          slide.classList.add('is-active');
+          if (direction === 'next') slide.classList.add('is-enter-next');
+          if (direction === 'prev') slide.classList.add('is-enter-prev');
+        } else {
+          slide.hidden = true;
+        }
+      });
+
+      if (dotsWrap) {
+        dotsWrap.querySelectorAll('.sps-footer-dot').forEach(dot => {
+          const st = Number(dot.dataset.dotStage);
+          dot.classList.toggle('is-active', st === currentStage);
+          dot.classList.toggle('is-done', st < currentStage);
+        });
+      }
+
+      if (backBtn) backBtn.style.display = currentStage > 1 ? '' : 'none';
+      if (nextBtn) {
+        nextBtn.style.display = currentStage < 3 ? '' : 'none';
+        const nextLabel = currentStage === 1 ? 'Next: Start &amp; Project' : 'Next: Names &amp; Details';
+        nextBtn.innerHTML = `${nextLabel} <i class="fa-solid fa-arrow-right"></i>`;
+      }
+      if (submitBtn) {
+        submitBtn.style.display = currentStage === 3 ? '' : 'none';
+        submitBtn.innerHTML = primaryLabel(stackItems.length);
+      }
+
+      if (currentStage === 2) {
+        renderStage2Preview();
+      } else if (currentStage === 3) {
+        if (entryMode === 'manual') renderRows();
+        else {
+          renderImportPreview();
+          renderSummary();
+        }
+      }
+
+      // Scroll modal body back to top on stage change
+      if (Modal.bodyEl) Modal.bodyEl.scrollTop = 0;
+    };
+
+    const validateStage = (stage) => {
+      if (stage === 1) {
+        const raw = Number(intervalInput.value);
+        if (!Number.isFinite(raw) || raw < 1 || raw > 365 || !Number.isInteger(raw)) {
+          Toast.warning('Please enter a whole number of days between 1 and 365.');
+          intervalInput.focus();
+          intervalInput.select();
+          return false;
+        }
+      }
+      if (stage === 2) {
+        if (!anchorInput.value) {
+          Toast.warning('Please choose a start date for the first sprint.');
+          anchorInput.focus();
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const goToStage = (target) => {
+      const next = Math.min(3, Math.max(1, Number(target) || 1));
+      if (next === currentStage) return;
+      if (next > currentStage) {
+        for (let s = currentStage; s < next; s++) {
+          if (!validateStage(s)) return;
+        }
+      }
+      if (currentStage === 3) syncFromDOM();
+      const dir = next > currentStage ? 'next' : 'prev';
+      currentStage = next;
+      updateStageUI(dir);
+    };
+
+    const advanceStage = () => {
+      if (!validateStage(currentStage)) return;
+      if (currentStage < 3) goToStage(currentStage + 1);
+    };
+
+    // ── Event Bindings ──
+    stageTabs.forEach(tab => {
+      tab.addEventListener('click', () => goToStage(Number(tab.dataset.goStage)));
+    });
+
+    // Stage 1: Length cards & days stepper
+    root.querySelectorAll('[data-interval-preset]').forEach(card => {
+      card.addEventListener('click', () => {
+        const preset = card.dataset.intervalPreset;
+        if (preset === 'custom') {
+          setActiveLengthCard(-1);
+          intervalInput.focus();
+          intervalInput.select();
+        } else {
+          intervalInput.value = String(Number(preset) || 14);
+          updateDaysUI();
+        }
+      });
+    });
+
+    intervalInput.addEventListener('input', updateDaysUI);
+    intervalInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        advanceStage();
+      }
+    });
+
+    if (daysMinusBtn) {
+      daysMinusBtn.addEventListener('click', () => {
+        const next = Math.max(1, getIntervalValue() - 1);
+        intervalInput.value = String(next);
+        updateDaysUI();
+      });
+    }
+    if (daysPlusBtn) {
+      daysPlusBtn.addEventListener('click', () => {
+        const next = Math.min(365, getIntervalValue() + 1);
+        intervalInput.value = String(next);
+        updateDaysUI();
+      });
+    }
+
+    // Stage 2: Date, quick chips, project
+    anchorInput.addEventListener('change', () => {
+      renderStage2Preview();
+      if (currentStage === 3) {
+        updateWindowBadgesOnly();
+        renderImportPreview();
+      }
+    });
+    anchorInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        advanceStage();
+      }
+    });
+    projectSelect.addEventListener('change', () => {
+      renderStage2Preview();
+      renderSummary();
+    });
+
+    root.querySelectorAll('[data-quick-date]').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const kind = chip.dataset.quickDate;
+        const today = new Date();
+        let chosen = anchorDate;
+        if (kind === 'today') {
+          chosen = today;
+        } else if (kind === 'next-monday') {
+          const day = today.getDay();
+          const daysUntilMon = day === 0 ? 1 : (8 - day);
+          chosen = addLocalDays(today, daysUntilMon);
+        }
+        anchorInput.value = Utils.toDateInputValue(chosen);
+        renderStage2Preview();
+      });
+    });
+
+    // Stage 3: Mode switcher (Direct Entry vs Import from Excel)
+    modeTabs.forEach(tab => {
+      tab.addEventListener('click', () => setEntryMode(tab.dataset.entryMode));
+    });
+
+    if (autoInput) autoInput.addEventListener('change', renderSummary);
+
+    if (addRowBtn) {
+      addRowBtn.addEventListener('click', () => {
+        syncFromDOM();
+        const nextIdx = stackItems.length;
+        stackItems.push({ name: `Sprint ${baseNum + nextIdx}`, goal: '' });
+        renderRows();
+        const nameInputs = rowsContainer.querySelectorAll('.stack-row-name');
+        if (nameInputs.length > 0) {
+          const last = nameInputs[nameInputs.length - 1];
+          last.focus();
+          last.select();
+          last.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      });
+    }
+
+    // Stage 3 Excel: Sample download
+    if (downloadSampleBtn) {
+      downloadSampleBtn.addEventListener('click', () => {
+        this._downloadSampleSprintsExcel(baseNum, downloadSampleBtn);
+      });
+    }
+
+    // Stage 3 Excel: Replace vs Append toggle
+    strategyChips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        importStrategy = chip.dataset.importStrategy === 'append' ? 'append' : 'replace';
+        strategyChips.forEach(c => {
+          const active = c.dataset.importStrategy === importStrategy;
+          c.classList.toggle('is-active', active);
+          c.setAttribute('aria-checked', active ? 'true' : 'false');
+        });
+        if (importMeta && importMeta.sheets[importMeta.selectedSheetIdx]) {
+          applyImportedSheet(importMeta.selectedSheetIdx);
+        }
+      });
+    });
+
+    // Stage 3 Excel: Dropzone & file input
+    if (dropzone && fileInput) {
+      dropzone.addEventListener('click', () => fileInput.click());
+      dropzone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (file) handleUploadedFile(file);
+      });
+      ['dragenter', 'dragover'].forEach(evtName => {
+        dropzone.addEventListener(evtName, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dropzone.classList.add('is-dragover');
+        });
+      });
+      ['dragleave', 'drop'].forEach(evtName => {
+        dropzone.addEventListener(evtName, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dropzone.classList.remove('is-dragover');
+        });
+      });
+      dropzone.addEventListener('drop', (e) => {
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) handleUploadedFile(file);
+      });
+    }
+
+    // Initial render
+    updateDaysUI();
+    renderStage2Preview();
+    renderRows();
+    updateStageUI('none');
   },
 
   openCreateSprintModal() {
