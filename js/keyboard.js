@@ -12,6 +12,11 @@ const KeyboardManager = {
    * @param {KeyboardEvent} e 
    */
   handleKeyDown(e) {
+    // Never dispatch global shortcuts while the 6-digit PIN lock screen is active
+    if (typeof PinLock !== 'undefined' && PinLock.isLocked) {
+      return;
+    }
+
     const activeEl = document.activeElement;
     const isInputFocused = activeEl && (
       activeEl.tagName === 'INPUT' ||

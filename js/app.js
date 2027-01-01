@@ -6,6 +6,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // 1. Initialize State and LocalStorage Seed Data
   AppState.init();
 
+  // 1b. Enforce 6-digit App PIN Gate (Setup on first visit, Lock otherwise)
+  if (typeof PinLock !== 'undefined') {
+    PinLock.init();
+  }
+
   // 2. Initialize UI Components
   Toast.init();
   Modal.init();
@@ -123,6 +128,10 @@ function bindTopbarControls() {
     document.getElementById('user-menu-theme')?.addEventListener('click', () => {
       userProfilePopover.style.display = 'none';
       ThemeManager.toggle();
+    });
+    document.getElementById('user-menu-lock')?.addEventListener('click', () => {
+      userProfilePopover.style.display = 'none';
+      if (typeof PinLock !== 'undefined') PinLock.lock();
     });
   }
 

@@ -20,7 +20,32 @@ const SettingsView = {
 
         <div style="max-width: 760px; display: flex; flex-direction: column; gap: 24px;">
           
-          <!-- 1. Appearance Section -->
+          <!-- 1. Security & App Lock Section -->
+          <div style="background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: 20px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+              <div>
+                <h3 style="font-size: 15px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; display: flex; align-items: center; gap: 8px;">
+                  <i class="fa-solid fa-lock" style="color: var(--accent-primary);"></i> App Lock (6-Digit PIN)
+                  <span style="font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(16, 126, 62, 0.14); color: var(--accent-success, #107e3e);">
+                    ${typeof PinLock !== 'undefined' && PinLock.hasPin() ? 'Active' : 'Not Set'}
+                  </span>
+                </h3>
+                <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">
+                  Locks the entire app when opened in a new browser session (stays unlocked on page refresh). The PIN is hidden in the UI and stored only in Local Storage (<code style="font-size: 12px;">taskforge_app_pin</code>).
+                </p>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="if (typeof PinLock !== 'undefined') PinLock.openChangePinModal();">
+                  <i class="fa-solid fa-key"></i> Change PIN
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="if (typeof PinLock !== 'undefined') PinLock.lock();">
+                  <i class="fa-solid fa-lock"></i> Lock App Now
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Appearance Section -->
           <div style="background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: 20px;">
             <h3 style="font-size: 15px; font-weight: 700; color: var(--text-primary); margin-bottom: 12px;">
               <i class="fa-solid fa-palette"></i> Appearance & Theme
@@ -67,14 +92,14 @@ const SettingsView = {
             <div style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; gap: 10px;">
               <div>
                 <div style="font-size: 14px; font-weight: 600; color: var(--text-primary); margin-bottom: 2px;">
-                  <i class="fa-solid fa-layer-group" style="color: var(--accent-primary);"></i> Stack Multiple Sprints (Constant Interval)
+                  <i class="fa-solid fa-calendar-days" style="color: var(--accent-primary);"></i> Plan Multiple Sprints
                 </div>
                 <p style="font-size: 12px; color: var(--text-secondary); margin: 0;">
-                  Batch-schedule a chain of sprints at a fixed interval (e.g., 7d, 14d, 21d) with custom names for each cycle.
+                  Schedule several back-to-back sprints at once (1 week, 2 weeks, or custom length) with custom names.
                 </p>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" onclick="if (typeof BacklogView !== 'undefined') BacklogView.openStackSprintsModal();">
-                <i class="fa-solid fa-layer-group"></i> Stack Sprints
+                <i class="fa-solid fa-calendar-days"></i> Plan Multiple
               </button>
             </div>
 

@@ -10900,3 +10900,488 @@
 [data-theme="dark"] .tsb-inline-pill.is-late {
   color: #f5a623;
 }
+
+/* ============================================================
+   6-DIGIT APP PIN LOCK SCREEN & TRIPLE COMPLETE-SPRINT CONFIRM
+   ============================================================ */
+html.app-pin-locked body {
+  overflow: hidden !important;
+}
+
+html.app-pin-locked #app-shell,
+html.app-pin-locked #global-modal-overlay,
+html.app-pin-locked #task-drawer-overlay,
+html.app-pin-locked #command-palette-modal,
+html.app-pin-locked .topbar-dropdown-popover,
+html.app-pin-locked #custom-context-menu,
+html.app-pin-locked #scroll-to-top-btn,
+html.app-pin-locked #sidebar-floating-tooltip,
+html.app-pin-locked #toast-container {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.pin-lock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse 90% 55% at 15% 0%, rgba(0, 87, 210, 0.14) 0%, transparent 65%),
+    radial-gradient(ellipse 80% 50% at 90% 100%, rgba(107, 192, 255, 0.16) 0%, transparent 65%),
+    var(--sap-chrome, #f5f6f7);
+}
+
+[data-theme="dark"] .pin-lock-overlay {
+  background:
+    radial-gradient(ellipse 90% 55% at 15% 0%, rgba(0, 87, 210, 0.34) 0%, transparent 65%),
+    radial-gradient(ellipse 80% 50% at 90% 100%, rgba(107, 192, 255, 0.16) 0%, transparent 65%),
+    #040d21;
+}
+
+.pin-lock-overlay.is-active {
+  display: flex;
+}
+
+.pin-lock-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 32px 30px 26px;
+  border-radius: var(--sap-radius-lg, 12px);
+  border: 1px solid var(--sap-hairline, #475e75);
+  background: var(--sap-canvas, #ffffff);
+  box-shadow: 0 20px 50px rgba(2, 40, 121, 0.14);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+[data-theme="dark"] .pin-lock-card {
+  background: #0f1722;
+  border-color: rgba(141, 164, 188, 0.28);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+@keyframes pinCardShake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-8px); }
+  40%, 80% { transform: translateX(8px); }
+}
+
+.pin-lock-card.is-shaking {
+  animation: pinCardShake 320ms ease;
+}
+
+.pin-lock-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+
+.pin-lock-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--sap-primary, #0057d2);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+
+.pin-lock-brand-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--sap-ink, #000000);
+}
+
+[data-theme="dark"] .pin-lock-brand-name {
+  color: #f1f5f9;
+}
+
+.pin-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--sap-band-blue, #ebf8ff);
+  color: var(--sap-primary, #0057d2);
+  border: 1px solid rgba(0, 87, 210, 0.25);
+}
+
+.pin-lock-badge.is-setup {
+  background: #edf7f1;
+  color: #107e3e;
+  border-color: rgba(16, 126, 62, 0.28);
+}
+
+[data-theme="dark"] .pin-lock-badge {
+  background: #102a49;
+  color: #6bc0ff;
+  border-color: rgba(107, 192, 255, 0.35);
+}
+
+[data-theme="dark"] .pin-lock-badge.is-setup {
+  background: #113022;
+  color: #5cd694;
+  border-color: rgba(92, 214, 148, 0.32);
+}
+
+.pin-lock-title {
+  margin: 2px 0 0;
+  font-size: 22px;
+  font-weight: 650;
+  color: var(--sap-ink, #000000);
+  line-height: 1.25;
+}
+
+[data-theme="dark"] .pin-lock-title {
+  color: #f8fafc;
+}
+
+.pin-lock-subtitle {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--sap-ink-meta, #475e75);
+}
+
+[data-theme="dark"] .pin-lock-subtitle {
+  color: #94a3b8;
+}
+
+.pin-lock-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.pin-group-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pin-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pin-group-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sap-ink-body, #223548);
+}
+
+[data-theme="dark"] .pin-group-label {
+  color: #cbd5e1;
+}
+
+.pin-visibility-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--sap-primary, #0057d2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.pin-visibility-btn:hover {
+  text-decoration: underline;
+}
+
+[data-theme="dark"] .pin-visibility-btn {
+  color: #6bc0ff;
+}
+
+.pin-digit-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pin-digit-input {
+  width: 100%;
+  height: 50px;
+  border-radius: var(--sap-radius-md, 8px);
+  border: 1.5px solid var(--sap-hairline, #475e75);
+  background: var(--sap-canvas, #ffffff);
+  color: var(--sap-ink, #000000);
+  text-align: center;
+  font-size: 22px;
+  font-weight: 700;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+[data-theme="dark"] .pin-digit-input {
+  background: #162231;
+  border-color: rgba(141, 164, 188, 0.34);
+  color: #f8fafc;
+}
+
+.pin-digit-input:focus {
+  border-color: var(--sap-primary, #0057d2);
+  box-shadow: 0 0 0 3px rgba(0, 87, 210, 0.18);
+}
+
+[data-theme="dark"] .pin-digit-input:focus {
+  border-color: #6bc0ff;
+  box-shadow: 0 0 0 3px rgba(107, 192, 255, 0.22);
+}
+
+.pin-digit-input.is-error {
+  border-color: #bb0000;
+  background: #fdeeee;
+}
+
+[data-theme="dark"] .pin-digit-input.is-error {
+  border-color: #f87171;
+  background: rgba(187, 0, 0, 0.18);
+}
+
+.pin-lock-error {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fdeeee;
+  border: 1px solid rgba(187, 0, 0, 0.28);
+  color: #aa0808;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
+[data-theme="dark"] .pin-lock-error {
+  background: rgba(248, 81, 73, 0.14);
+  border-color: rgba(248, 81, 73, 0.38);
+  color: #fca5a5;
+}
+
+.pin-lock-error[hidden] {
+  display: none !important;
+}
+
+.pin-lock-submit {
+  width: 100%;
+  height: 44px;
+  font-size: 15px;
+  margin-top: 2px;
+}
+
+.pin-lock-note {
+  margin: 4px 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--sap-ink-meta, #475e75);
+}
+
+[data-theme="dark"] .pin-lock-note {
+  color: #94a3b8;
+}
+
+.pin-change-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pin-change-intro {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.pin-modal-input {
+  letter-spacing: 0.32em;
+  font-weight: 700;
+  font-size: 16px;
+}
+
+/* 3-Step Complete Sprint Confirmation Modal */
+.sc3-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sc3-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.sc3-step-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--sap-chrome, #f5f6f7);
+  border: 1.5px solid var(--sap-divider, rgba(71, 94, 117, 0.25));
+  color: var(--sap-ink-meta, #475e75);
+}
+
+[data-theme="dark"] .sc3-step-dot {
+  background: #162231;
+  border-color: rgba(141, 164, 188, 0.3);
+  color: #94a3b8;
+}
+
+.sc3-step-dot.is-done {
+  background: #edf7f1;
+  border-color: #107e3e;
+  color: #107e3e;
+}
+
+.sc3-step-dot.is-active.is-info {
+  background: #0057d2;
+  border-color: #0057d2;
+  color: #ffffff;
+}
+
+.sc3-step-dot.is-active.is-warning {
+  background: #b45309;
+  border-color: #b45309;
+  color: #ffffff;
+}
+
+.sc3-step-dot.is-active.is-danger {
+  background: #bb0000;
+  border-color: #bb0000;
+  color: #ffffff;
+}
+
+.sc3-step-line {
+  width: 44px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--sap-divider, rgba(71, 94, 117, 0.25));
+}
+
+.sc3-step-line.is-done {
+  background: #107e3e;
+}
+
+.sc3-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 87, 210, 0.28);
+  background: #ebf8ff;
+}
+
+.sc3-banner > i {
+  font-size: 18px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: #0057d2;
+}
+
+.sc3-banner strong {
+  display: block;
+  font-size: 14.5px;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+
+.sc3-banner p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.sc3-banner.is-warning {
+  border-color: rgba(180, 83, 9, 0.32);
+  background: #fef6e7;
+}
+
+.sc3-banner.is-warning > i {
+  color: #b45309;
+}
+
+.sc3-banner.is-danger {
+  border-color: rgba(187, 0, 0, 0.32);
+  background: #fdeeee;
+}
+
+.sc3-banner.is-danger > i {
+  color: #bb0000;
+}
+
+[data-theme="dark"] .sc3-banner.is-info {
+  background: #102a49;
+  border-color: rgba(107, 192, 255, 0.35);
+}
+
+[data-theme="dark"] .sc3-banner.is-info > i {
+  color: #6bc0ff;
+}
+
+[data-theme="dark"] .sc3-banner.is-warning {
+  background: rgba(180, 83, 9, 0.16);
+  border-color: rgba(245, 192, 101, 0.35);
+}
+
+[data-theme="dark"] .sc3-banner.is-warning > i {
+  color: #f5c065;
+}
+
+[data-theme="dark"] .sc3-banner.is-danger {
+  background: rgba(187, 0, 0, 0.18);
+  border-color: rgba(248, 113, 113, 0.38);
+}
+
+[data-theme="dark"] .sc3-banner.is-danger > i {
+  color: #f87171;
+}
+
+.sc3-meta {
+  margin: 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 480px) {
+  .pin-lock-card {
+    padding: 24px 18px 20px;
+  }
+
+  .pin-digit-row {
+    gap: 6px;
+  }
+
+  .pin-digit-input {
+    height: 44px;
+    font-size: 19px;
+  }
+}

@@ -7,6 +7,17 @@
   <meta name="description"
     content="TaskForge - Enterprise Personal Project & Task Management System built with SAP Analysis Design Language. Zero-backend, browser-local productivity platform.">
   <title>TaskForge — Enterprise Project & Task Management</title>
+  <script>
+    try {
+      var _hasPin = /^\d{6}$/.test(localStorage.getItem('taskforge_app_pin') || '');
+      var _unlocked = sessionStorage.getItem('taskforge_pin_unlocked') === '1';
+      if (!(_hasPin && _unlocked)) {
+        document.documentElement.classList.add('app-pin-locked');
+      }
+    } catch (e) {
+      document.documentElement.classList.add('app-pin-locked');
+    }
+  </script>
 
   <!-- Variable Typeface: Inter Variable (genuine 100..900 weight axis supporting 350 list-item weight per design.md) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -58,7 +69,7 @@
 
   <!-- Stylesheets -->
   <link rel="stylesheet" href="css/styles.css?v=sap_v3">
-  <link rel="stylesheet" href="css/components.css?v=sap_v2">
+  <link rel="stylesheet" href="css/components.css?v=sap_v3">
   <link rel="stylesheet" href="css/responsive.css?v=sap_v3">
   <link rel="stylesheet" href="css/planner.css?v=sap_v2">
   <link rel="stylesheet" href="css/dashboard.css?v=sap_v2">
@@ -351,6 +362,12 @@
           <span class="tf-dropdown-item-label">Toggle Theme</span>
         </span>
       </button>
+      <button type="button" class="tf-dropdown-item" id="user-menu-lock">
+        <span class="tf-dropdown-item-left">
+          <i class="fa-solid fa-lock tf-dropdown-item-icon"></i>
+          <span class="tf-dropdown-item-label">Lock App</span>
+        </span>
+      </button>
     </div>
   </div>
 
@@ -395,17 +412,18 @@
 
   <!-- Core Scripts -->
   <script src="js/utils.js?v=sap_v1"></script>
-  <script src="js/storage.js?v=sap_v1"></script>
+  <script src="js/storage.js?v=sap_v2"></script>
   <script src="js/state.js?v=sap_v1"></script>
   <script src="js/automation.js?v=sap_v1"></script>
   <script src="js/notifications.js?v=sap_v1"></script>
   <script src="js/search.js?v=sap_v1"></script>
   <script src="js/filters.js?v=sap_v1"></script>
-  <script src="js/keyboard.js?v=sap_v1"></script>
+  <script src="js/keyboard.js?v=sap_v2"></script>
 
   <!-- Component Scripts -->
   <script src="js/components/toast.js?v=sap_v1"></script>
   <script src="js/components/modal.js?v=sap_v1"></script>
+  <script src="js/components/pin-lock.js?v=sap_v2"></script>
   <script src="js/components/dropdown.js?v=sap_v2"></script>
   <script src="js/components/status-control.js?v=sap_v1"></script>
   <script src="js/components/task-card.js?v=sap_v1"></script>
@@ -419,17 +437,17 @@
   <script src="js/views/projects.js?v=sap_v2"></script>
   <script src="js/views/tasks.js?v=sap_v2"></script>
   <script src="js/views/board.js?v=sap_v3"></script>
-  <script src="js/views/backlog.js?v=sap_v8"></script>
+  <script src="js/views/backlog.js?v=sap_v9"></script>
   <script src="js/views/hierarchy.js?v=sap_tw5"></script>
   <script src="js/views/list.js?v=sap_v3"></script>
-  <script src="js/views/settings.js?v=sap_v1"></script>
+  <script src="js/views/settings.js?v=sap_v3"></script>
   <script src="js/views/focus.js?v=sap_v1"></script>
   <script src="js/views/docs.js?v=sap_v1"></script>
   <script src="js/views/planner.js?v=sap_v2"></script>
 
   <!-- Router & Application Bootstrap -->
   <script src="js/router.js?v=sap_v3"></script>
-  <script src="js/app.js?v=sap_v1"></script>
+  <script src="js/app.js?v=sap_v2"></script>
 </body>
 
 </html>

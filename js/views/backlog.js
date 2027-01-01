@@ -913,6 +913,107 @@ const BacklogView = {
     AppState.startSprint(sprintId);
   },
 
+  /**
+   * Requires 3 sequential confirmations before completing a sprint.
+   * Canceling at any step aborts without closing the sprint or creating follow-up sprints.
+   */
+  confirmCompleteSprintThreeTimes(sprintId, onConfirmed, summaryNote = '') {
+    const sprint = AppState.sprints.find(s => s.id === sprintId);
+    if (!sprint) return;
+    const esc = Utils.escapeHTML;
+    const sprintName = esc(sprint.name);
+
+    const steps = [
+      {
+        title: `Confirm Complete Sprint (1 of 3)`,
+        icon: 'fa-circle-question',
+        tone: 'info',
+        headline: `Are you sure you want to complete "${sprintName}"?`,
+        detail: summaryNote || 'Closing this sprint locks its completion snapshot and transitions unfinished work.',
+        confirmText: 'Yes, Continue (1/3)',
+        confirmClass: 'btn-primary'
+      },
+      {
+        title: `Confirm Complete Sprint (2 of 3)`,
+        icon: 'fa-triangle-exclamation',
+        tone: 'warning',
+        headline: `Please confirm a second time to close "${sprintName}".`,
+        detail: 'Once completed, this sprint moves to History and cannot be reopened as an active cycle.',
+        confirmText: 'Yes, I\'m Sure (2/3)',
+        confirmClass: 'btn-primary'
+      },
+      {
+        title: `Final Confirmation (3 of 3)`,
+        icon: 'fa-shield-halved',
+        tone: 'danger',
+        headline: `Final warning: Complete "${sprintName}" now?`,
+        detail: 'This is confirmation 3 of 3. Click below to permanently finalize and complete this sprint.',
+        confirmText: '<i class="fa-solid fa-flag-checkered"></i> Yes, Complete Sprint',
+        confirmClass: 'btn-danger'
+      }
+    ];
+
+    const showStep = (idx) => {
+      const st = steps[idx];
+      if (!st) return;
+
+      const bodyHTML = `
+        <div class="sc3-confirm">
+          <div class="sc3-steps" aria-label="Confirmation step ${idx + 1} of 3">
+            ${steps.map((_, i) => `
+              <span class="sc3-step-dot ${i < idx ? 'is-done' : i === idx ? `is-active is-${st.tone}` : ''}">
+                ${i < idx ? '<i class="fa-solid fa-check"></i>' : (i + 1)}
+              </span>
+              ${i < steps.length - 1 ? `<span class="sc3-step-line ${i < idx ? 'is-done' : ''}"></span>` : ''}
+            `).join('')}
+          </div>
+
+          <div class="sc3-banner is-${st.tone}">
+            <i class="fa-solid ${st.icon}"></i>
+            <div>
+              <strong>${st.headline}</strong>
+              <p>${st.detail}</p>
+            </div>
+          </div>
+
+          <p class="sc3-meta">Confirmation <strong>${idx + 1} of 3</strong> — you can cancel at any step to leave this sprint active.</p>
+        </div>
+      `;
+
+      Modal.open({
+        title: `<i class="fa-solid ${st.icon}"></i> ${st.title}`,
+        body: bodyHTML,
+        size: 'md',
+        footerButtons: [
+          {
+            text: 'Cancel',
+            class: 'btn-secondary',
+            onClick: () => {
+              Modal.close();
+              if (typeof Toast !== 'undefined') {
+                Toast.info('Sprint completion cancelled.');
+              }
+            }
+          },
+          {
+            text: st.confirmText,
+            class: st.confirmClass,
+            onClick: () => {
+              if (idx < steps.length - 1) {
+                showStep(idx + 1);
+              } else {
+                Modal.close();
+                if (typeof onConfirmed === 'function') onConfirmed();
+              }
+            }
+          }
+        ]
+      });
+    };
+
+    showStep(0);
+  },
+
   completeSprint(sprintId) {
     const sprint = AppState.sprints.find(s => s.id === sprintId);
     if (!sprint) return;
@@ -998,10 +1099,14 @@ const BacklogView = {
             if (selectEl) {
               targetId = selectEl.value === '__backlog__' ? null : selectEl.value;
             }
-            AppState.completeSprint(sprintId, targetId, {
-              forceActivateNext: autoStartCb ? autoStartCb.checked : false
-            });
-            Modal.close();
+            const forceActivateNext = autoStartCb ? autoStartCb.checked : false;
+            const targetSprint = targetId ? AppState.sprints.find(s => s.id === targetId) : null;
+            const note = incomplete.length > 0
+              ? `<strong>${incomplete.length}</strong> pending item${incomplete.length === 1 ? '' : 's'} will roll over to <strong>${Utils.escapeHTML(targetSprint ? targetSprint.name : 'the Product Backlog')}</strong>.`
+              : `All <strong>${completed.length}</strong> committed item${completed.length === 1 ? '' : 's'} are completed.`;
+            this.confirmCompleteSprintThreeTimes(sprintId, () => {
+              AppState.completeSprint(sprintId, targetId, { forceActivateNext });
+            }, note);
           }
         }
       ]
@@ -1103,8 +1208,12 @@ const BacklogView = {
           text: incomplete.length > 0 ? 'Move to Backlog & Close' : 'Close Cycle',
           class: 'btn-ghost sp-footer-danger-left',
           onClick: () => {
-            AppState.completeSprint(sprintId, null);
-            Modal.close();
+            const note = incomplete.length > 0
+              ? `<strong>${incomplete.length}</strong> pending item${incomplete.length === 1 ? '' : 's'} will move to the Product Backlog.`
+              : `This sprint will be marked completed with no pending items.`;
+            this.confirmCompleteSprintThreeTimes(sprintId, () => {
+              AppState.completeSprint(sprintId, null);
+            }, note);
           }
         },
         {
@@ -1126,25 +1235,29 @@ const BacklogView = {
             const nextName = (nameInput && nameInput.value.trim()) || suggestedName;
             const intervalDays = Math.max(1, Number(daysInput && daysInput.value) || 14);
             const startNow = startNowCb ? startNowCb.checked : true;
+            const note = incomplete.length > 0
+              ? `A new sprint <strong>"${esc(nextName)}"</strong> (${intervalDays} days) will be created and <strong>${incomplete.length}</strong> pending item${incomplete.length === 1 ? '' : 's'} will move into it.`
+              : `A new sprint <strong>"${esc(nextName)}"</strong> (${intervalDays} days) will be created${startNow ? ' and activated immediately' : ''}.`;
 
-            const sDate = new Date();
-            const eDate = new Date(sDate.getTime() + intervalDays * 86400000);
+            this.confirmCompleteSprintThreeTimes(sprintId, () => {
+              const sDate = new Date();
+              const eDate = new Date(sDate.getTime() + intervalDays * 86400000);
 
-            const createdNext = AppState.createSprint({
-              name: nextName,
-              projectId: sprint.projectId || null,
-              goal: '',
-              startDate: sDate.toISOString(),
-              endDate: eDate.toISOString(),
-              intervalDays,
-              autoSchedule: true,
-              status: 'planned'
-            });
+              const createdNext = AppState.createSprint({
+                name: nextName,
+                projectId: sprint.projectId || null,
+                goal: '',
+                startDate: sDate.toISOString(),
+                endDate: eDate.toISOString(),
+                intervalDays,
+                autoSchedule: true,
+                status: 'planned'
+              });
 
-            AppState.completeSprint(sprintId, createdNext.id, {
-              forceActivateNext: startNow
-            });
-            Modal.close();
+              AppState.completeSprint(sprintId, createdNext.id, {
+                forceActivateNext: startNow
+              });
+            }, note);
           }
         }
       ]
@@ -1754,14 +1867,20 @@ const BacklogView = {
         };
       });
 
-      const created = AppState.createSprintStack(specs);
-
-      if (completeSprintIdAfterStack && created.length > 0) {
-        AppState.completeSprint(completeSprintIdAfterStack, created[0].id, {
-          forceActivateNext: true
-        });
+      if (completeSprintIdAfterStack && specs.length > 0) {
+        const note = `Will create <strong>${specs.length}</strong> new sprint${specs.length === 1 ? '' : 's'} and move unfinished work into <strong>${esc(specs[0].name)}</strong>.`;
+        this.confirmCompleteSprintThreeTimes(completeSprintIdAfterStack, () => {
+          const created = AppState.createSprintStack(specs);
+          if (created.length > 0) {
+            AppState.completeSprint(completeSprintIdAfterStack, created[0].id, {
+              forceActivateNext: true
+            });
+          }
+        }, note);
+        return;
       }
 
+      AppState.createSprintStack(specs);
       Modal.close();
     };
 

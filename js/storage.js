@@ -18,7 +18,8 @@ const StorageService = {
     TIME_ENTRIES: 'taskforge_time_entries',
     TEMPLATES: 'taskforge_templates',
     PREFERENCES: 'taskforge_preferences',
-    INITIALIZED: 'taskforge_initialized'
+    INITIALIZED: 'taskforge_initialized',
+    APP_PIN: 'taskforge_app_pin'
   },
 
   /**
@@ -605,7 +606,8 @@ const StorageService = {
       [this.KEYS.TIME_ENTRIES]: { label: 'Time Tracking Sessions', icon: 'fa-solid fa-stopwatch', color: '#107e3e' },
       [this.KEYS.TEMPLATES]: { label: 'Task Templates', icon: 'fa-solid fa-copy', color: '#5d36d6' },
       [this.KEYS.PREFERENCES]: { label: 'Saved UI Preferences', icon: 'fa-solid fa-sliders', color: '#354a5f' },
-      [this.KEYS.INITIALIZED]: { label: 'Database Init State', icon: 'fa-solid fa-shield-halved', color: '#107e3e' }
+      [this.KEYS.INITIALIZED]: { label: 'Database Init State', icon: 'fa-solid fa-shield-halved', color: '#107e3e' },
+      [this.KEYS.APP_PIN]: { label: 'App Lock PIN', icon: 'fa-solid fa-lock', color: '#0057d2' }
     };
 
     try {
@@ -619,11 +621,13 @@ const StorageService = {
         if (key.startsWith('taskforge_')) {
           taskforgeBytes += bytes;
           let count = null;
-          try {
-            const parsed = JSON.parse(value);
-            if (Array.isArray(parsed)) count = parsed.length;
-            else if (typeof parsed === 'object' && parsed !== null) count = Object.keys(parsed).length;
-          } catch (_) {}
+          if (key !== this.KEYS.APP_PIN) {
+            try {
+              const parsed = JSON.parse(value);
+              if (Array.isArray(parsed)) count = parsed.length;
+              else if (typeof parsed === 'object' && parsed !== null) count = Object.keys(parsed).length;
+            } catch (_) {}
+          }
 
           const meta = keyMeta[key] || {
             label: key.replace('taskforge_', '').replace(/_/g, ' '),
