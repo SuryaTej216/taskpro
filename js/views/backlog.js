@@ -1108,7 +1108,7 @@ const BacklogView = {
           }
         },
         {
-          text: 'Stack Sprints...',
+          text: 'Plan Multiple...',
           class: 'btn-secondary',
           onClick: () => {
             Modal.close();
@@ -1152,151 +1152,336 @@ const BacklogView = {
   },
 
   /**
-   * Plan Upcoming Sprints (Stack Sprints) Modal:
-   * A friendly, step-by-step way to line up several back-to-back sprints at a fixed length.
+   * Plan Multiple Sprints Modal:
+   * User-friendly batch scheduler for creating back-to-back sprints with live visual preview.
    */
   openStackSprintsModal(options = {}) {
     const esc = Utils.escapeHTML;
-    const defaultProj = AppState.selectedProjectId || '__all_projects__';
     const completeSprintIdAfterStack = options.completeSprintIdAfterStack || null;
+    const completingSprint = completeSprintIdAfterStack
+      ? (AppState.sprints || []).find(s => s.id === completeSprintIdAfterStack) || null
+      : null;
+    const completingPendingCount = completingSprint
+      ? (AppState.tasks || []).filter(t => t.sprintId === completingSprint.id && t.status !== 'done' && t.status !== 'cancelled').length
+      : 0;
 
-    let anchorDate = new Date();
-    const activeAndPlanned = (AppState.sprints || [])
-      .filter(s => (s.status === 'planned' || s.status === 'active') && s.id !== completeSprintIdAfterStack && s.endDate);
-    if (activeAndPlanned.length > 0) {
-      const maxEndMs = Math.max(...activeAndPlanned.map(s => new Date(s.endDate).getTime()).filter(n => !isNaN(n)));
-      if (maxEndMs > Date.now()) {
-        anchorDate = new Date(maxEndMs + 86400000);
+    const defaultProj = AppState.selectedProjectId
+      || (completingSprint && completingSprint.projectId)
+      || '__all_projects__';
+
+    const toLocalMidnight = (dt = new Date()) => {
+      const d = dt instanceof Date ? dt : new Date(dt);
+      if (isNaN(d.getTime())) {
+        const now = new Date();
+        return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
       }
-    }
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+    };
 
-    const baseNum = (AppState.sprints || []).length + 1;
+    const addDaysLocal = (dateObj, days) =>
+      new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate() + days, 0, 0, 0, 0);
+
+    const parseYMD = (ymd) => {
+      if (typeof ymd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ymd.trim())) {
+        const [y, m, d] = ymd.trim().split('-').map(Number);
+        return new Date(y, m - 1, d, 0, 0, 0, 0);
+      }
+      return toLocalMidnight(new Date());
+    };
+
+    const getNextMonday = (fromDate = new Date()) => {
+      const base = toLocalMidnight(fromDate);
+      const day = base.getDay(); // 0 = Sun, 1 = Mon
+      const diff = day === 1 ? 7 : ((8 - day) % 7);
+      return addDaysLocal(base, diff);
+    };
+
+    const formatDurationFriendly = (days) => {
+      if (days === 1) return '1 day';
+      if (days % 7 === 0) {
+        const weeks = days / 7;
+        return weeks === 1 ? '1 week' : `${weeks} weeks`;
+      }
+      return `${days} days`;
+    };
+
+    const formatShortDate = (dt, includeYear) => dt.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      ...(includeYear ? { year: 'numeric' } : {})
+    });
+
+    const formatRangeLabel = (sDt, eDt) => {
+      if (sDt.getFullYear() === eDt.getFullYear() && sDt.getMonth() === eDt.getMonth() && sDt.getDate() === eDt.getDate()) {
+        return formatShortDate(sDt, true);
+      }
+      if (sDt.getFullYear() === eDt.getFullYear()) {
+        return `${formatShortDate(sDt, false)} – ${formatShortDate(eDt, true)}`;
+      }
+      return `${formatShortDate(sDt, true)} – ${formatShortDate(eDt, true)}`;
+    };
+
+    const formatCompactRange = (sDt, eDt) => {
+      const sMon = sDt.toLocaleDateString('en-US', { month: 'short' });
+      const eMon = eDt.toLocaleDateString('en-US', { month: 'short' });
+      if (sDt.getFullYear() === eDt.getFullYear() && sDt.getMonth() === eDt.getMonth()) {
+        if (sDt.getDate() === eDt.getDate()) return `${sMon} ${sDt.getDate()}`;
+        return `${sMon} ${sDt.getDate()}–${eDt.getDate()}`;
+      }
+      return `${sMon} ${sDt.getDate()}–${eMon} ${eDt.getDate()}`;
+    };
+
+    const getAfterExistingInfo = (projScope) => {
+      const todayMs = toLocalMidnight(new Date()).getTime();
+      const candidates = (AppState.sprints || [])
+        .filter(s =>
+          (s.status === 'planned' || s.status === 'active')
+          && s.id !== completeSprintIdAfterStack
+          && s.endDate
+          && (projScope === '__all_projects__' || !s.projectId || s.projectId === projScope)
+        )
+        .map(s => ({
+          sprint: s,
+          endMs: typeof AppState.getSprintWindowMs === 'function'
+            ? AppState.getSprintWindowMs(s).endMs
+            : new Date(s.endDate).getTime()
+        }))
+        .filter(item => item.endMs && !isNaN(item.endMs) && item.endMs >= todayMs)
+        .sort((a, b) => b.endMs - a.endMs);
+
+      if (candidates.length === 0) return null;
+      const latest = candidates[0];
+      const nextStart = addDaysLocal(new Date(latest.endMs), 1);
+      return {
+        sprint: latest.sprint,
+        date: nextStart,
+        ymd: Utils.toDateInputValue(nextStart)
+      };
+    };
+
+    const todayDate = toLocalMidnight(new Date());
+    const todayYMD = Utils.toDateInputValue(todayDate);
+    const nextMondayDate = getNextMonday(todayDate);
+    const nextMondayYMD = Utils.toDateInputValue(nextMondayDate);
+    const initialAfterInfo = getAfterExistingInfo(defaultProj);
+    const initialAnchorDate = initialAfterInfo ? initialAfterInfo.date : todayDate;
+    const initialAnchorYMD = Utils.toDateInputValue(initialAnchorDate);
+
+    let maxSprintNum = (AppState.sprints || []).length;
+    (AppState.sprints || []).forEach(s => {
+      const m = String(s.name || '').match(/\bsprint\s+(\d+)\b/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxSprintNum) maxSprintNum = n;
+      }
+    });
+    const baseNum = maxSprintNum + 1;
+
+    let namingPrefix = 'Sprint';
+    let namingStart = baseNum;
     let stackItems = [
-      { name: `Sprint ${baseNum} — Foundation`, goal: 'Set up the core pieces and tackle top-priority work' },
-      { name: `Sprint ${baseNum + 1} — Build Features`, goal: 'Deliver the main features users will see' },
-      { name: `Sprint ${baseNum + 2} — Polish & Release`, goal: 'Test, fix bugs and get ready to ship' }
+      { name: `Sprint ${baseNum}`, goal: '' },
+      { name: `Sprint ${baseNum + 1}`, goal: '' },
+      { name: `Sprint ${baseNum + 2}`, goal: '' }
     ];
+    let currentIntervalDays = 14;
+    let anchorUserEdited = false;
 
-    const lengthOptions = [
-      { days: 7, label: '1 week', hint: 'Fast feedback' },
-      { days: 14, label: '2 weeks', hint: 'Most popular' },
-      { days: 21, label: '3 weeks', hint: 'Bigger goals' },
-      { days: 28, label: '4 weeks', hint: 'Monthly rhythm' }
-    ];
+    const isGlobalAutoPilotOff = Boolean(AppState.settings && AppState.settings.autoSprintSchedule === false);
+
+    const getPrimaryBtnText = (count) => {
+      const unit = count === 1 ? 'Sprint' : 'Sprints';
+      if (completeSprintIdAfterStack) {
+        return completingPendingCount > 0
+          ? `<i class="fa-solid fa-check"></i> Create ${count} ${unit} &amp; Roll Over`
+          : `<i class="fa-solid fa-check"></i> Create ${count} ${unit} &amp; Finish Current`;
+      }
+      return `<i class="fa-solid fa-check"></i> Create ${count} ${unit}`;
+    };
 
     const modalBody = `
-      <div class="sp-stack-modal sps-v2" id="sp-stack-modal-root">
+      <div class="sp-stack-modal" id="sp-stack-modal-root">
         ${completeSprintIdAfterStack ? `
-          <div class="sps-callout is-info">
-            <i class="fa-solid fa-circle-info"></i>
+          <div class="sp-autorollover-banner sp-stack-context-banner">
+            <i class="fa-solid fa-arrow-right-arrow-left"></i>
             <div>
-              <strong>Your current sprint will be closed</strong>
-              <span>Anything not finished yet will move into the first new sprint below, so nothing gets lost.</span>
+              <strong>Finishing &ldquo;${esc(completingSprint ? completingSprint.name : 'Current Sprint')}&rdquo;</strong>
+              <span>
+                ${completingPendingCount > 0
+          ? `Creating these sprints will close your current sprint and move <strong>${completingPendingCount} unfinished ${completingPendingCount === 1 ? 'task' : 'tasks'}</strong> into the first sprint below.`
+          : `Creating these sprints will close your current sprint and queue up what comes next.`}
+              </span>
             </div>
           </div>
         ` : `
-          <p class="sps-intro">
-            Line up your next few sprints in one go. Choose how long each sprint lasts and when to begin —
-            we'll work out all the dates for you.
+          <p class="sp-modal-intro">
+            Choose how many sprints you want, set their length and start date, and customize the names below.
           </p>
         `}
 
-        <section class="sps-step">
-          <header class="sps-step-head">
-            <span class="sps-step-num">1</span>
-            <div>
-              <h5>How long should each sprint last?</h5>
-              <p>Every sprint in this plan will have the same length.</p>
+        <!-- Friendly 2x2 Schedule Setup Card -->
+        <section class="sp-stack-setup-card" aria-label="Sprint schedule settings">
+          <div class="sp-stack-setup-grid">
+            <!-- 1. How many sprints -->
+            <div class="sp-setup-field">
+              <label class="sp-setup-label" for="stack-count-input">How many sprints?</label>
+              <div class="sp-count-control-row">
+                <div class="sp-stepper" role="group" aria-label="Number of sprints">
+                  <button type="button" class="sp-stepper-btn" id="btn-stack-count-dec" title="Remove one sprint" aria-label="Decrease number of sprints">
+                    <i class="fa-solid fa-minus"></i>
+                  </button>
+                  <input type="number" id="stack-count-input" class="sp-stepper-input" value="${stackItems.length}" min="1" max="24" aria-label="Sprint count">
+                  <button type="button" class="sp-stepper-btn" id="btn-stack-count-inc" title="Add one sprint" aria-label="Increase number of sprints">
+                    <i class="fa-solid fa-plus"></i>
+                  </button>
+                </div>
+                <div class="sp-quick-chips" role="group" aria-label="Quick sprint count options">
+                  <button type="button" class="sp-choice-chip" data-count-preset="2">2</button>
+                  <button type="button" class="sp-choice-chip is-active" data-count-preset="3">3</button>
+                  <button type="button" class="sp-choice-chip" data-count-preset="4">4</button>
+                  <button type="button" class="sp-choice-chip" data-count-preset="6">6</button>
+                </div>
+              </div>
+              <span class="sp-setup-hint">Plan 1 to 24 back-to-back sprints at once.</span>
             </div>
-          </header>
-          <div class="sps-length-grid" role="radiogroup" aria-label="Sprint length">
-            ${lengthOptions.map(o => `
-              <button type="button" class="sps-length-card ${o.days === 14 ? 'is-active' : ''}" role="radio"
-                aria-checked="${o.days === 14 ? 'true' : 'false'}" data-interval-preset="${o.days}">
-                <strong>${o.label}</strong>
-                <span>${o.hint}</span>
-              </button>
-            `).join('')}
-            <button type="button" class="sps-length-card" role="radio" aria-checked="false" data-interval-preset="custom">
-              <strong>Custom</strong>
-              <span>Pick the days</span>
-            </button>
-          </div>
-          <div class="sps-custom-length" id="stack-custom-length" hidden>
-            <label for="stack-interval-days">Each sprint lasts</label>
-            <input type="number" id="stack-interval-days" class="form-input" value="14" min="1" max="365">
-            <span>days</span>
-          </div>
-        </section>
 
-        <section class="sps-step">
-          <header class="sps-step-head">
-            <span class="sps-step-num">2</span>
-            <div>
-              <h5>When and for which project?</h5>
-              <p>The next sprint starts the day after the previous one ends.</p>
+            <!-- 2. Sprint length -->
+            <div class="sp-setup-field">
+              <label class="sp-setup-label" for="stack-interval-days">How long is each sprint?</label>
+              <div class="sp-duration-control">
+                <div class="sp-quick-chips" role="group" aria-label="Sprint length presets">
+                  <button type="button" class="sp-choice-chip" data-interval-preset="7">1 week</button>
+                  <button type="button" class="sp-choice-chip is-active" data-interval-preset="14">2 weeks</button>
+                  <button type="button" class="sp-choice-chip" data-interval-preset="21">3 weeks</button>
+                  <button type="button" class="sp-choice-chip" data-interval-preset="28">4 weeks</button>
+                </div>
+                <label class="sp-days-input-group" title="Enter any custom number of days">
+                  <input type="number" id="stack-interval-days" class="sp-days-input" value="14" min="1" max="365" aria-label="Sprint length in days">
+                  <span>days</span>
+                </label>
+              </div>
+              <span class="sp-setup-hint" id="stack-length-hint">Each sprint runs for 2 weeks (14 calendar days).</span>
             </div>
-          </header>
-          <div class="sps-field-grid">
-            <div class="form-group">
-              <label class="form-label" for="stack-anchor-start"><i class="fa-regular fa-calendar"></i> First sprint starts on</label>
-              <input type="date" id="stack-anchor-start" class="form-input" value="${Utils.toDateInputValue(anchorDate)}">
+
+            <!-- 3. First sprint starts on -->
+            <div class="sp-setup-field">
+              <label class="sp-setup-label" for="stack-anchor-start">First sprint starts on</label>
+              <input type="date" id="stack-anchor-start" class="form-input sp-anchor-date-input" value="${esc(initialAnchorYMD)}">
+              <div class="sp-date-quick-picks" id="stack-date-quick-picks">
+                <button type="button" class="sp-date-chip" data-date-preset="today">Today</button>
+                <button type="button" class="sp-date-chip" data-date-preset="next-monday">Next Monday</button>
+                <button type="button" class="sp-date-chip ${initialAfterInfo ? '' : 'sp-is-hidden'}" id="btn-date-after-existing" data-date-preset="after-existing">
+                  ${initialAfterInfo ? `After &ldquo;${esc(initialAfterInfo.sprint.name)}&rdquo;` : 'After current'}
+                </button>
+              </div>
+              <span class="sp-setup-hint" id="stack-date-hint"></span>
             </div>
-            <div class="form-group">
-              <label class="form-label" for="stack-project"><i class="fa-regular fa-folder"></i> Project</label>
+
+            <!-- 4. Project -->
+            <div class="sp-setup-field">
+              <label class="sp-setup-label" for="stack-project">Project</label>
               <select id="stack-project" class="form-select">
-                <option value="__all_projects__" ${defaultProj === '__all_projects__' ? 'selected' : ''}>All projects</option>
+                <option value="__all_projects__" ${defaultProj === '__all_projects__' ? 'selected' : ''}>All Projects (Shared)</option>
                 ${AppState.projects.map(p => `<option value="${esc(p.id)}" ${p.id === defaultProj ? 'selected' : ''}>${esc(p.name)} (${esc(p.key)})</option>`).join('')}
               </select>
+              <span class="sp-setup-hint">Assign these sprints to one project or share across all.</span>
             </div>
           </div>
         </section>
 
-        <section class="sps-step">
-          <header class="sps-step-head">
-            <span class="sps-step-num">3</span>
-            <div>
-              <h5>Name your sprints <span class="sps-count" id="stack-count-badge">${stackItems.length}</span></h5>
-              <p>Give each sprint a short, clear name. Adding a goal is optional but helps the team stay focused.</p>
+        <!-- Visual Schedule Preview & Sprint List -->
+        <section class="sp-stack-list-section" aria-label="Sprint schedule preview">
+          <div class="sp-stack-list-header">
+            <div class="sp-stack-list-title-wrap">
+              <div class="sp-stack-list-title">
+                <i class="fa-regular fa-calendar-check"></i>
+                <span>Your Sprints</span>
+                <span class="sp-count-pill" id="stack-count-badge">${stackItems.length}</span>
+              </div>
+              <span class="sp-stack-summary-pill" id="stack-summary-pill"></span>
             </div>
-          </header>
-          <div id="stack-sprints-rows" class="sps-rows"></div>
-          <button type="button" class="sps-add-row" id="btn-add-stack-row">
-            <i class="fa-solid fa-plus"></i> Add another sprint
+            <div class="sp-stack-list-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-batch-rename" aria-expanded="false">
+                <i class="fa-solid fa-pen-to-square"></i> Rename all
+              </button>
+            </div>
+          </div>
+
+          <!-- Optional Collapsible Batch Rename Helper -->
+          <div class="sp-batch-rename-bar sp-is-hidden" id="stack-batch-rename-bar">
+            <div class="sp-batch-rename-row">
+              <div class="sp-batch-rename-presets" role="group" aria-label="Naming presets">
+                <button type="button" class="sp-date-chip is-active" data-prefix-preset="Sprint">Sprint</button>
+                <button type="button" class="sp-date-chip" data-prefix-preset="Week">Week</button>
+                <button type="button" class="sp-date-chip" data-prefix-preset="Cycle">Cycle</button>
+                <button type="button" class="sp-date-chip" data-prefix-preset="Phase">Phase</button>
+              </div>
+              <div class="sp-batch-rename-inputs">
+                <label class="sp-batch-input-wrap">
+                  <span>Prefix</span>
+                  <input type="text" id="batch-rename-prefix" class="form-input" value="Sprint" maxlength="40" placeholder="e.g. Sprint or Q2 Week">
+                </label>
+                <label class="sp-batch-input-wrap is-num">
+                  <span>Start #</span>
+                  <input type="number" id="batch-rename-start" class="form-input" value="${baseNum}" min="1" max="999">
+                </label>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-apply-batch-rename">Apply to all</button>
+              </div>
+            </div>
+            <div class="sp-batch-rename-preview" id="batch-rename-preview"></div>
+          </div>
+
+          <!-- Connected Back-to-Back Timeline Strip -->
+          <div class="sp-stack-timeline" id="stack-timeline-preview" role="navigation" aria-label="Timeline preview"></div>
+
+          <!-- Editable Sprint Cards -->
+          <div id="stack-sprints-rows" class="sp-stack-rows-container"></div>
+
+          <!-- Friendly Add Another Sprint Footer -->
+          <button type="button" class="sp-stack-add-row-btn" id="btn-add-stack-row">
+            <span class="sp-stack-add-left">
+              <i class="fa-solid fa-plus"></i>
+              <span>Add another sprint</span>
+            </span>
+            <span class="sp-stack-add-preview" id="stack-next-window-preview"></span>
           </button>
         </section>
 
-        <div class="sps-summary" id="stack-summary" aria-live="polite"></div>
-
-        <label class="sps-toggle">
-          <input type="checkbox" id="stack-auto-schedule" checked>
-          <span class="sps-switch" aria-hidden="true"></span>
-          <span class="sps-toggle-text">
-            <strong>Run these sprints automatically</strong>
-            <span>Each sprint starts and ends on its dates by itself, and unfinished work moves on to the next sprint.</span>
-          </span>
-        </label>
+        <!-- Automation Option Card -->
+        <div class="sp-stack-options-bar">
+          <label class="sp-auto-card-label" for="stack-auto-schedule">
+            <input type="checkbox" id="stack-auto-schedule" checked>
+            <div class="sp-auto-card-copy">
+              <strong>Run sprints automatically on schedule</strong>
+              <span>Start each sprint on its start date, finish it on its end date, and automatically move unfinished tasks to the next sprint.</span>
+            </div>
+          </label>
+          <div class="sp-auto-paused-note ${isGlobalAutoPilotOff ? '' : 'sp-is-hidden'}" id="stack-global-autopilot-note">
+            <i class="fa-solid fa-circle-pause"></i>
+            <span>Automatic scheduling is currently paused for the workspace.</span>
+            <button type="button" class="sp-inline-link-btn" id="btn-enable-global-autopilot">Turn it on now</button>
+          </div>
+        </div>
       </div>
     `;
 
-    const primaryLabel = (n) => completeSprintIdAfterStack
-      ? `<i class="fa-solid fa-check"></i> Close current &amp; create ${n} sprint${n === 1 ? '' : 's'}`
-      : `<i class="fa-solid fa-check"></i> Create ${n} sprint${n === 1 ? '' : 's'}`;
-
     Modal.open({
-      title: `<i class="fa-solid fa-calendar-plus"></i> Plan Upcoming Sprints`,
+      title: completeSprintIdAfterStack
+        ? '<i class="fa-solid fa-calendar-days"></i> Finish Sprint &amp; Plan Next'
+        : '<i class="fa-solid fa-calendar-days"></i> Plan Multiple Sprints',
       body: modalBody,
       size: 'lg',
       footerButtons: [
         { text: 'Cancel', class: 'btn-secondary', onClick: () => Modal.close() },
         {
-          text: primaryLabel(stackItems.length),
+          text: getPrimaryBtnText(stackItems.length),
           class: 'btn-primary',
+          id: 'btn-confirm-stack-sprints',
           onClick: () => {
             const root = document.getElementById('sp-stack-modal-root');
             if (!root) return;
 
-            const intervalDays = Math.max(1, Number(root.querySelector('#stack-interval-days').value) || 14);
+            const intervalDays = Math.max(1, Math.min(365, parseInt(root.querySelector('#stack-interval-days').value, 10) || 14));
             const anchorVal = root.querySelector('#stack-anchor-start').value;
             const projVal = root.querySelector('#stack-project').value;
             const autoSchedule = root.querySelector('#stack-auto-schedule').checked;
@@ -1304,11 +1489,11 @@ const BacklogView = {
 
             const rowEls = Array.from(root.querySelectorAll('.sp-stack-row'));
             if (rowEls.length === 0) {
-              Toast.warning('Add at least one sprint to your plan.');
+              Toast.warning('Keep at least one sprint before creating.');
               return;
             }
 
-            const baseStart = anchorVal ? new Date(anchorVal + 'T00:00:00') : new Date();
+            const baseStart = anchorVal ? parseYMD(anchorVal) : toLocalMidnight(new Date());
             const specs = [];
 
             for (let i = 0; i < rowEls.length; i++) {
@@ -1316,20 +1501,26 @@ const BacklogView = {
               const goalInput = rowEls[i].querySelector('.stack-row-goal');
               const customName = nameInput ? nameInput.value.trim() : '';
               if (!customName) {
-                rowEls[i].classList.add('is-invalid');
-                Toast.warning(`Sprint ${i + 1} needs a name.`);
-                if (nameInput) nameInput.focus();
+                if (nameInput) {
+                  nameInput.classList.add('is-invalid');
+                  nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  nameInput.focus();
+                }
+                Toast.warning(`Please give Sprint #${i + 1} a name.`);
                 return;
               }
-              const sDate = new Date(baseStart.getTime() + i * intervalDays * 86400000);
-              const eDate = new Date(sDate.getTime() + intervalDays * 86400000);
+
+              const startDt = addDaysLocal(baseStart, i * intervalDays);
+              const endDt = addDaysLocal(startDt, intervalDays - 1);
+              const startISO = Utils.combineDateAndTimeISO(Utils.toDateInputValue(startDt), '00:00:00');
+              const endISO = Utils.combineDateAndTimeISO(Utils.toDateInputValue(endDt), '23:59:59');
 
               specs.push({
                 name: customName,
                 goal: goalInput ? goalInput.value.trim() : '',
                 projectId,
-                startDate: sDate.toISOString(),
-                endDate: eDate.toISOString(),
+                startDate: startISO || startDt.toISOString(),
+                endDate: endISO || endDt.toISOString(),
                 intervalDays,
                 autoSchedule,
                 status: 'planned'
@@ -1354,23 +1545,33 @@ const BacklogView = {
       const root = document.getElementById('sp-stack-modal-root');
       if (!root) return;
 
+      const countInput = root.querySelector('#stack-count-input');
+      const decCountBtn = root.querySelector('#btn-stack-count-dec');
+      const incCountBtn = root.querySelector('#btn-stack-count-inc');
       const intervalInput = root.querySelector('#stack-interval-days');
-      const customWrap = root.querySelector('#stack-custom-length');
+      const lengthHintEl = root.querySelector('#stack-length-hint');
       const anchorInput = root.querySelector('#stack-anchor-start');
+      const projectSelect = root.querySelector('#stack-project');
+      const afterExistingBtn = root.querySelector('#btn-date-after-existing');
+      const dateHintEl = root.querySelector('#stack-date-hint');
+      const summaryPill = root.querySelector('#stack-summary-pill');
+      const timelineEl = root.querySelector('#stack-timeline-preview');
       const rowsContainer = root.querySelector('#stack-sprints-rows');
       const countBadge = root.querySelector('#stack-count-badge');
-      const summaryEl = root.querySelector('#stack-summary');
       const addRowBtn = root.querySelector('#btn-add-stack-row');
-      const autoInput = root.querySelector('#stack-auto-schedule');
-      const primaryBtn = Modal.footerEl ? Modal.footerEl.querySelector('.btn-primary') : null;
+      const nextWindowPreviewEl = root.querySelector('#stack-next-window-preview');
 
-      const lengthText = (days) => {
-        if (days % 7 === 0) {
-          const w = days / 7;
-          return `${w} week${w === 1 ? '' : 's'}`;
-        }
-        return `${days} day${days === 1 ? '' : 's'}`;
-      };
+      const toggleRenameBtn = root.querySelector('#btn-toggle-batch-rename');
+      const renameBar = root.querySelector('#stack-batch-rename-bar');
+      const renamePrefixInput = root.querySelector('#batch-rename-prefix');
+      const renameStartInput = root.querySelector('#batch-rename-start');
+      const renameApplyBtn = root.querySelector('#btn-apply-batch-rename');
+      const renamePreviewEl = root.querySelector('#batch-rename-preview');
+
+      const autoScheduleCb = root.querySelector('#stack-auto-schedule');
+      const globalAutoNote = root.querySelector('#stack-global-autopilot-note');
+      const enableGlobalAutoBtn = root.querySelector('#btn-enable-global-autopilot');
+      const confirmBtn = document.querySelector('#global-modal-footer .btn-primary');
 
       const syncFromDOM = () => {
         const currentRows = rowsContainer.querySelectorAll('.sp-stack-row');
@@ -1382,70 +1583,220 @@ const BacklogView = {
         }
       };
 
-      const computeWindows = () => {
-        const intervalDays = Math.max(1, Number(intervalInput.value) || 14);
-        const anchorVal = anchorInput.value;
-        const baseStart = anchorVal ? new Date(anchorVal + 'T00:00:00') : new Date();
-        return stackItems.map((_, idx) => {
-          const sDate = new Date(baseStart.getTime() + idx * intervalDays * 86400000);
-          const eDate = new Date(sDate.getTime() + intervalDays * 86400000);
+      const computeSchedule = () => {
+        const baseStart = anchorInput.value ? parseYMD(anchorInput.value) : todayDate;
+        const days = currentIntervalDays;
+        const windows = stackItems.map((_, idx) => {
+          const startDt = addDaysLocal(baseStart, idx * days);
+          const endDt = addDaysLocal(startDt, days - 1);
           return {
-            startLabel: Utils.formatDate(sDate.toISOString()),
-            endLabel: Utils.formatDate(eDate.toISOString()),
-            intervalDays
+            startDt,
+            endDt,
+            fullRange: formatRangeLabel(startDt, endDt),
+            compactRange: formatCompactRange(startDt, endDt),
+            durationText: formatDurationFriendly(days),
+            days
           };
+        });
+        const nextStartDt = addDaysLocal(baseStart, stackItems.length * days);
+        const nextEndDt = addDaysLocal(nextStartDt, days - 1);
+        return {
+          windows,
+          totalDays: stackItems.length * days,
+          overallRange: windows.length
+            ? formatRangeLabel(windows[0].startDt, windows[windows.length - 1].endDt)
+            : '',
+          nextWindowRange: formatRangeLabel(nextStartDt, nextEndDt)
+        };
+      };
+
+      const updateBatchRenamePreview = () => {
+        if (!renamePreviewEl || !renamePrefixInput || !renameStartInput) return;
+        const prefix = (renamePrefixInput.value || 'Sprint').trim() || 'Sprint';
+        const startNum = Math.max(1, parseInt(renameStartInput.value, 10) || 1);
+        const sampleCount = Math.min(3, stackItems.length);
+        const samples = [];
+        for (let i = 0; i < sampleCount; i++) {
+          samples.push(`${prefix} ${startNum + i}`);
+        }
+        const suffix = stackItems.length > 3 ? ` … ${prefix} ${startNum + stackItems.length - 1}` : '';
+        renamePreviewEl.textContent = `Preview: ${samples.join(', ')}${suffix}`;
+
+        root.querySelectorAll('[data-prefix-preset]').forEach(chip => {
+          chip.classList.toggle('is-active', chip.dataset.prefixPreset === prefix);
         });
       };
 
-      const renderSummary = () => {
-        const windows = computeWindows();
-        const n = stackItems.length;
-        if (countBadge) countBadge.textContent = String(n);
-        if (primaryBtn) primaryBtn.innerHTML = primaryLabel(n);
-        if (!summaryEl || !windows.length) return;
-        const first = windows[0];
-        const last = windows[windows.length - 1];
-        summaryEl.innerHTML = `
-          <i class="fa-solid fa-wand-magic-sparkles"></i>
-          <span>
-            You're planning <strong>${n} sprint${n === 1 ? '' : 's'}</strong> of
-            <strong>${lengthText(first.intervalDays)}</strong> each, running from
-            <strong>${esc(first.startLabel)}</strong> to <strong>${esc(last.endLabel)}</strong>.
-            ${autoInput && autoInput.checked ? 'They will start and finish automatically.' : 'You will start and finish each sprint yourself.'}
-          </span>
-        `;
+      const updateDateHelperState = () => {
+        const currentYMD = anchorInput.value || todayYMD;
+        const currentDt = parseYMD(currentYMD);
+        const afterInfo = getAfterExistingInfo(projectSelect.value);
+
+        if (afterExistingBtn) {
+          if (afterInfo) {
+            afterExistingBtn.classList.remove('sp-is-hidden');
+            afterExistingBtn.innerHTML = `After &ldquo;${esc(afterInfo.sprint.name)}&rdquo;`;
+            afterExistingBtn.dataset.targetYmd = afterInfo.ymd;
+          } else {
+            afterExistingBtn.classList.add('sp-is-hidden');
+            afterExistingBtn.dataset.targetYmd = '';
+          }
+        }
+
+        root.querySelectorAll('#stack-date-quick-picks [data-date-preset]').forEach(btn => {
+          const preset = btn.dataset.datePreset;
+          let active = false;
+          if (preset === 'today') active = currentYMD === todayYMD;
+          else if (preset === 'next-monday') active = currentYMD === nextMondayYMD;
+          else if (preset === 'after-existing' && afterInfo) active = currentYMD === afterInfo.ymd;
+          btn.classList.toggle('is-active', active);
+        });
+
+        if (dateHintEl) {
+          const diffDays = Math.round((currentDt.getTime() - todayDate.getTime()) / 86400000);
+          const weekday = currentDt.toLocaleDateString('en-US', { weekday: 'long' });
+          if (afterInfo && currentYMD === afterInfo.ymd) {
+            dateHintEl.innerHTML = `<i class="fa-solid fa-link"></i> Starts right after <strong>${esc(afterInfo.sprint.name)}</strong> finishes — no overlap.`;
+          } else if (diffDays === 0) {
+            dateHintEl.innerHTML = `<i class="fa-regular fa-sun"></i> Starts <strong>today</strong> (${weekday}).`;
+          } else if (diffDays === 1) {
+            dateHintEl.innerHTML = `<i class="fa-regular fa-calendar"></i> Starts <strong>tomorrow</strong> (${weekday}).`;
+          } else if (diffDays > 1) {
+            dateHintEl.innerHTML = `<i class="fa-regular fa-calendar"></i> Starts in ${diffDays} days (${weekday}).`;
+          } else {
+            const ago = Math.abs(diffDays);
+            dateHintEl.innerHTML = `<i class="fa-solid fa-clock-rotate-left"></i> Starts ${ago} ${ago === 1 ? 'day' : 'days'} ago (${weekday}).`;
+          }
+        }
+      };
+
+      const renderTimeline = (schedule) => {
+        if (!timelineEl) return;
+        const showFullLabel = stackItems.length <= 6;
+        timelineEl.innerHTML = schedule.windows.map((w, idx) => {
+          const item = stackItems[idx];
+          const label = showFullLabel ? esc(w.compactRange) : `#${idx + 1}`;
+          return `
+            <button type="button" class="sp-timeline-seg" data-timeline-idx="${idx}" title="${esc(item.name || `Sprint #${idx + 1}`)} (${esc(w.fullRange)})">
+              <span class="sp-timeline-num">${idx + 1}</span>
+              <span class="sp-timeline-dates">${label}</span>
+            </button>
+          `;
+        }).join('');
+
+        timelineEl.querySelectorAll('[data-timeline-idx]').forEach(seg => {
+          seg.addEventListener('click', () => {
+            const idx = Number(seg.dataset.timelineIdx);
+            const targetRow = rowsContainer.querySelector(`.sp-stack-row[data-stack-index="${idx}"]`);
+            if (!targetRow) return;
+            targetRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            targetRow.classList.remove('is-highlighted');
+            void targetRow.offsetWidth;
+            targetRow.classList.add('is-highlighted');
+            const input = targetRow.querySelector('.stack-row-name');
+            if (input) input.focus();
+          });
+        });
+      };
+
+      const updateSummaryAndControls = (schedule) => {
+        if (countBadge) countBadge.textContent = String(stackItems.length);
+        if (countInput && document.activeElement !== countInput) {
+          countInput.value = String(stackItems.length);
+        }
+        if (decCountBtn) decCountBtn.disabled = stackItems.length <= 1;
+        if (incCountBtn) incCountBtn.disabled = stackItems.length >= 24;
+
+        root.querySelectorAll('[data-count-preset]').forEach(chip => {
+          chip.classList.toggle('is-active', Number(chip.dataset.countPreset) === stackItems.length);
+        });
+
+        root.querySelectorAll('[data-interval-preset]').forEach(chip => {
+          chip.classList.toggle('is-active', Number(chip.dataset.intervalPreset) === currentIntervalDays);
+        });
+
+        if (lengthHintEl) {
+          lengthHintEl.textContent = `Each sprint runs for ${formatDurationFriendly(currentIntervalDays)}${currentIntervalDays % 7 === 0 ? ` (${currentIntervalDays} calendar days)` : ''}.`;
+        }
+
+        if (summaryPill) {
+          summaryPill.innerHTML = `<i class="fa-regular fa-calendar"></i> ${esc(schedule.overallRange)} · ${esc(formatDurationFriendly(schedule.totalDays))} total`;
+        }
+
+        if (nextWindowPreviewEl) {
+          nextWindowPreviewEl.textContent = stackItems.length < 24 ? schedule.nextWindowRange : 'Maximum 24 sprints reached';
+        }
+        if (addRowBtn) {
+          addRowBtn.disabled = stackItems.length >= 24;
+        }
+
+        if (confirmBtn) {
+          confirmBtn.innerHTML = getPrimaryBtnText(stackItems.length);
+        }
+
+        updateBatchRenamePreview();
+      };
+
+      const updateDatesOnly = () => {
+        const schedule = computeSchedule();
+        rowsContainer.querySelectorAll('.sp-stack-row').forEach((row, idx) => {
+          const w = schedule.windows[idx];
+          if (!w) return;
+          const badge = row.querySelector('[data-stack-window]');
+          if (badge) {
+            badge.innerHTML = `<i class="fa-regular fa-calendar"></i> <span>${esc(w.fullRange)}</span><span class="sp-badge-sep">·</span><strong>${esc(w.durationText)}</strong>`;
+          }
+        });
+        renderTimeline(schedule);
+        updateSummaryAndControls(schedule);
+        updateDateHelperState();
       };
 
       const renderRows = () => {
-        const windows = computeWindows();
+        const schedule = computeSchedule();
 
         rowsContainer.innerHTML = stackItems.map((item, idx) => {
-          const w = windows[idx];
+          const w = schedule.windows[idx];
+          const isRolloverFirst = idx === 0 && Boolean(completeSprintIdAfterStack) && completingPendingCount > 0;
           return `
-            <div class="sp-stack-row sps-row" data-stack-index="${idx}">
-              <span class="sps-row-num" aria-hidden="true">${idx + 1}</span>
-              <div class="sps-row-fields">
-                <div class="sps-row-top">
-                  <label class="sr-only" for="stack-row-name-${idx}">Sprint ${idx + 1} name</label>
-                  <input type="text" id="stack-row-name-${idx}" class="form-input stack-row-name" value="${esc(item.name)}" placeholder="e.g. Sprint ${baseNum + idx} — Checkout redesign" required>
-                  <span class="sps-row-dates" data-stack-window="${idx}">
-                    <i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} – ${esc(w.endLabel)}
-                  </span>
-                </div>
-                <label class="sr-only" for="stack-row-goal-${idx}">Sprint ${idx + 1} goal</label>
-                <input type="text" id="stack-row-goal-${idx}" class="form-input stack-row-goal" value="${esc(item.goal)}" placeholder="What should this sprint achieve? (optional)">
+            <div class="sp-stack-row" data-stack-index="${idx}">
+              <div class="sp-stack-row-seq" aria-hidden="true">
+                <span class="sp-stack-seq-num">${idx + 1}</span>
               </div>
-              <button type="button" class="sps-row-remove" data-remove-stack-idx="${idx}"
-                title="${stackItems.length <= 1 ? 'You need at least one sprint' : 'Remove this sprint'}"
-                aria-label="Remove sprint ${idx + 1}" ${stackItems.length <= 1 ? 'disabled' : ''}>
-                <i class="fa-regular fa-trash-can"></i>
+              <div class="sp-stack-row-fields">
+                <div class="sp-stack-row-top">
+                  <input type="text" class="form-input stack-row-name" value="${esc(item.name)}" placeholder="Sprint #${idx + 1} name" aria-label="Sprint ${idx + 1} name" required>
+                  <div class="sp-stack-row-badges">
+                    ${isRolloverFirst ? `<span class="sp-rollover-tag" title="Unfinished tasks from your current sprint move here">Receives ${completingPendingCount} open</span>` : ''}
+                    <span class="sp-stack-window-badge" data-stack-window="${idx}">
+                      <i class="fa-regular fa-calendar"></i> <span>${esc(w.fullRange)}</span><span class="sp-badge-sep">·</span><strong>${esc(w.durationText)}</strong>
+                    </span>
+                  </div>
+                </div>
+                <input type="text" class="form-input sp-stack-goal-input stack-row-goal" value="${esc(item.goal)}" placeholder="Add a goal or focus for this sprint (optional)" aria-label="Sprint ${idx + 1} goal">
+              </div>
+              <button type="button" class="sp-stack-row-remove" data-remove-stack-idx="${idx}" title="${stackItems.length <= 1 ? 'Keep at least 1 sprint' : 'Remove this sprint'}" aria-label="Remove sprint ${idx + 1}" ${stackItems.length <= 1 ? 'disabled' : ''}>
+                <i class="fa-solid fa-xmark"></i>
               </button>
             </div>
           `;
         }).join('');
 
-        rowsContainer.querySelectorAll('.stack-row-name').forEach(input => {
-          input.addEventListener('input', () => input.closest('.sp-stack-row')?.classList.remove('is-invalid'));
+        rowsContainer.querySelectorAll('.stack-row-name').forEach((input, idx) => {
+          input.addEventListener('input', () => {
+            input.classList.remove('is-invalid');
+            stackItems[idx].name = input.value;
+            const seg = timelineEl ? timelineEl.querySelector(`[data-timeline-idx="${idx}"]`) : null;
+            if (seg && schedule.windows[idx]) {
+              seg.title = `${input.value.trim() || `Sprint #${idx + 1}`} (${schedule.windows[idx].fullRange})`;
+            }
+          });
+        });
+
+        rowsContainer.querySelectorAll('.stack-row-goal').forEach((input, idx) => {
+          input.addEventListener('input', () => {
+            stackItems[idx].goal = input.value;
+          });
         });
 
         rowsContainer.querySelectorAll('[data-remove-stack-idx]').forEach(btn => {
@@ -1458,61 +1809,198 @@ const BacklogView = {
           });
         });
 
-        renderSummary();
+        renderTimeline(schedule);
+        updateSummaryAndControls(schedule);
+        updateDateHelperState();
       };
 
-      const updateWindowBadgesOnly = () => {
-        const windows = computeWindows();
-        rowsContainer.querySelectorAll('.sp-stack-row').forEach((row, idx) => {
-          const w = windows[idx];
-          if (!w) return;
-          const badge = row.querySelector('[data-stack-window]');
-          if (badge) badge.innerHTML = `<i class="fa-regular fa-calendar"></i> ${esc(w.startLabel)} – ${esc(w.endLabel)}`;
-        });
-        renderSummary();
-      };
-
-      const setActiveCard = (key) => {
-        root.querySelectorAll('[data-interval-preset]').forEach(card => {
-          const active = card.dataset.intervalPreset === String(key);
-          card.classList.toggle('is-active', active);
-          card.setAttribute('aria-checked', active ? 'true' : 'false');
-        });
-      };
-
-      intervalInput.addEventListener('input', updateWindowBadgesOnly);
-      anchorInput.addEventListener('change', updateWindowBadgesOnly);
-      if (autoInput) autoInput.addEventListener('change', renderSummary);
-
-      root.querySelectorAll('[data-interval-preset]').forEach(card => {
-        card.addEventListener('click', () => {
-          const preset = card.dataset.intervalPreset;
-          setActiveCard(preset);
-          if (preset === 'custom') {
-            customWrap.hidden = false;
-            intervalInput.focus();
-            intervalInput.select();
-          } else {
-            customWrap.hidden = true;
-            intervalInput.value = String(Number(preset) || 14);
+      const setSprintCount = (targetCount) => {
+        const nextCount = Math.max(1, Math.min(24, Number(targetCount) || 1));
+        syncFromDOM();
+        if (nextCount === stackItems.length) {
+          if (countInput && document.activeElement !== countInput) countInput.value = String(nextCount);
+          return;
+        }
+        if (nextCount > stackItems.length) {
+          while (stackItems.length < nextCount) {
+            const idx = stackItems.length;
+            stackItems.push({
+              name: `${namingPrefix} ${namingStart + idx}`,
+              goal: ''
+            });
           }
-          updateWindowBadgesOnly();
+        } else {
+          stackItems.length = nextCount;
+        }
+        renderRows();
+      };
+
+      if (decCountBtn) decCountBtn.addEventListener('click', () => setSprintCount(stackItems.length - 1));
+      if (incCountBtn) incCountBtn.addEventListener('click', () => setSprintCount(stackItems.length + 1));
+
+      if (countInput) {
+        countInput.addEventListener('input', () => {
+          const parsed = parseInt(countInput.value, 10);
+          if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 24) {
+            setSprintCount(parsed);
+          }
+        });
+        countInput.addEventListener('blur', () => {
+          const parsed = parseInt(countInput.value, 10);
+          if (Number.isFinite(parsed)) {
+            setSprintCount(Math.max(1, Math.min(24, parsed)));
+          }
+          countInput.value = String(stackItems.length);
+        });
+      }
+
+      root.querySelectorAll('[data-count-preset]').forEach(chip => {
+        chip.addEventListener('click', () => {
+          setSprintCount(Number(chip.dataset.countPreset) || 3);
         });
       });
 
+      intervalInput.addEventListener('input', () => {
+        const parsed = parseInt(intervalInput.value, 10);
+        if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 365) {
+          currentIntervalDays = parsed;
+          updateDatesOnly();
+        }
+      });
+
+      intervalInput.addEventListener('blur', () => {
+        const parsed = parseInt(intervalInput.value, 10);
+        currentIntervalDays = Math.max(1, Math.min(365, Number.isFinite(parsed) ? parsed : 14));
+        intervalInput.value = String(currentIntervalDays);
+        updateDatesOnly();
+      });
+
+      root.querySelectorAll('[data-interval-preset]').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const presetDays = Number(chip.dataset.intervalPreset) || 14;
+          currentIntervalDays = presetDays;
+          intervalInput.value = String(presetDays);
+          updateDatesOnly();
+        });
+      });
+
+      anchorInput.addEventListener('change', () => {
+        anchorUserEdited = true;
+        updateDatesOnly();
+      });
+
+      root.querySelectorAll('#stack-date-quick-picks [data-date-preset]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const preset = btn.dataset.datePreset;
+          if (preset === 'today') {
+            anchorInput.value = todayYMD;
+            anchorUserEdited = false;
+          } else if (preset === 'next-monday') {
+            anchorInput.value = nextMondayYMD;
+            anchorUserEdited = true;
+          } else if (preset === 'after-existing' && btn.dataset.targetYmd) {
+            anchorInput.value = btn.dataset.targetYmd;
+            anchorUserEdited = false;
+          }
+          updateDatesOnly();
+        });
+      });
+
+      if (projectSelect) {
+        projectSelect.addEventListener('change', () => {
+          if (!anchorUserEdited) {
+            const afterInfo = getAfterExistingInfo(projectSelect.value);
+            anchorInput.value = afterInfo ? afterInfo.ymd : todayYMD;
+          }
+          updateDatesOnly();
+        });
+      }
+
+      if (toggleRenameBtn && renameBar) {
+        toggleRenameBtn.addEventListener('click', () => {
+          const willOpen = renameBar.classList.contains('sp-is-hidden');
+          renameBar.classList.toggle('sp-is-hidden', !willOpen);
+          toggleRenameBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+          if (willOpen && renamePrefixInput) {
+            updateBatchRenamePreview();
+            renamePrefixInput.focus();
+            renamePrefixInput.select();
+          }
+        });
+      }
+
+      root.querySelectorAll('[data-prefix-preset]').forEach(chip => {
+        chip.addEventListener('click', () => {
+          if (renamePrefixInput) {
+            renamePrefixInput.value = chip.dataset.prefixPreset;
+            if (chip.dataset.prefixPreset === 'Week' && renameStartInput) {
+              renameStartInput.value = '1';
+            } else if (chip.dataset.prefixPreset === 'Sprint' && renameStartInput) {
+              renameStartInput.value = String(baseNum);
+            }
+            updateBatchRenamePreview();
+          }
+        });
+      });
+
+      if (renamePrefixInput) renamePrefixInput.addEventListener('input', updateBatchRenamePreview);
+      if (renameStartInput) renameStartInput.addEventListener('input', updateBatchRenamePreview);
+
+      if (renameApplyBtn) {
+        renameApplyBtn.addEventListener('click', () => {
+          syncFromDOM();
+          namingPrefix = (renamePrefixInput && renamePrefixInput.value.trim()) || 'Sprint';
+          namingStart = Math.max(1, parseInt(renameStartInput && renameStartInput.value, 10) || 1);
+          stackItems = stackItems.map((item, idx) => ({
+            ...item,
+            name: `${namingPrefix} ${namingStart + idx}`
+          }));
+          renderRows();
+          if (renameBar && toggleRenameBtn) {
+            renameBar.classList.add('sp-is-hidden');
+            toggleRenameBtn.setAttribute('aria-expanded', 'false');
+          }
+          Toast.success(`Renamed ${stackItems.length} ${stackItems.length === 1 ? 'sprint' : 'sprints'} to "${namingPrefix} ${namingStart}…"`);
+        });
+      }
+
       if (addRowBtn) {
         addRowBtn.addEventListener('click', () => {
+          if (stackItems.length >= 24) {
+            Toast.info('You can plan up to 24 sprints at a time.');
+            return;
+          }
           syncFromDOM();
           const nextIdx = stackItems.length;
-          stackItems.push({ name: `Sprint ${baseNum + nextIdx}`, goal: '' });
+          stackItems.push({
+            name: `${namingPrefix} ${namingStart + nextIdx}`,
+            goal: ''
+          });
           renderRows();
           const nameInputs = rowsContainer.querySelectorAll('.stack-row-name');
           if (nameInputs.length > 0) {
             const last = nameInputs[nameInputs.length - 1];
+            last.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             last.focus();
             last.select();
-            last.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
           }
+        });
+      }
+
+      if (enableGlobalAutoBtn && globalAutoNote) {
+        enableGlobalAutoBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          AppState.settings = { ...(AppState.settings || {}), autoSprintSchedule: true };
+          StorageService.set(StorageService.KEYS.SETTINGS, AppState.settings);
+          if (autoScheduleCb) autoScheduleCb.checked = true;
+          globalAutoNote.classList.add('is-enabled');
+          globalAutoNote.innerHTML = `<i class="fa-solid fa-circle-check"></i> <span>Workspace sprint automation is now turned on.</span>`;
+          const headerPill = document.getElementById('btn-toggle-sprint-autopilot');
+          if (headerPill) {
+            headerPill.classList.remove('is-off');
+            headerPill.classList.add('is-on');
+          }
+          Toast.success('Automatic sprint scheduling enabled.');
         });
       }
 
@@ -1565,7 +2053,7 @@ const BacklogView = {
       footerButtons: [
         { text: 'Cancel', class: 'btn-secondary', onClick: () => Modal.close() },
         {
-          text: 'Stack Multiple...',
+          text: 'Plan Multiple...',
           class: 'btn-ghost',
           onClick: () => {
             Modal.close();
@@ -1768,9 +2256,9 @@ const BacklogView = {
                 <span class="sp-autopilot-dot"></span>
                 <span>Auto-Pilot</span>
               </button>
-              <button type="button" id="btn-stack-sprints" class="btn btn-secondary btn-sm" title="Batch-create back-to-back sprints at a fixed cadence">
-                <i class="fa-solid fa-layer-group"></i>
-                <span>Stack</span>
+              <button type="button" id="btn-stack-sprints" class="btn btn-secondary btn-sm" title="Schedule multiple back-to-back sprints at once">
+                <i class="fa-solid fa-calendar-days"></i>
+                <span>Plan Multiple</span>
               </button>
               <button type="button" id="btn-create-sprint" class="btn ${activeSprint || plannedSprints.length > 0 ? 'btn-secondary' : 'btn-primary'} btn-sm">
                 <i class="fa-solid fa-plus"></i>
@@ -1787,13 +2275,13 @@ const BacklogView = {
               <i class="fa-solid fa-layer-group"></i>
             </div>
             <h2>Plan your first sprint cycle</h2>
-            <p>Organize work into time-boxed iterations with automatic rollover, or stack multiple cycles ahead at a fixed cadence.</p>
+            <p>Organize work into time-boxed sprints with automatic carry-over, or plan several upcoming sprints at once.</p>
             <div class="sp-empty-actions">
               <button type="button" class="btn btn-primary" onclick="BacklogView.openCreateSprintModal()">
                 <i class="fa-solid fa-plus"></i> Plan First Sprint
               </button>
               <button type="button" class="btn btn-secondary" onclick="BacklogView.openStackSprintsModal()">
-                <i class="fa-solid fa-layer-group"></i> Stack Sprint Cadence
+                <i class="fa-solid fa-calendar-days"></i> Plan Multiple Sprints
               </button>
             </div>
           </section>
@@ -2067,12 +2555,12 @@ const BacklogView = {
                 ${completedSprints.length > 0 ? `<span class="sp-muted-meta">${completedSprints.length} completed · ${avgDeliveryPct}% avg delivery</span>` : ''}
               </div>
               <h2>Ready for your next sprint</h2>
-              <p>Create a single sprint cycle or generate a stacked cadence to start executing from your backlog.</p>
+              <p>Create a single sprint or schedule several back-to-back sprints to organize your backlog.</p>
             </div>
           </div>
           <div class="sp-launchpad-actions">
             <button type="button" class="btn btn-secondary btn-sm" onclick="BacklogView.openStackSprintsModal()">
-              <i class="fa-solid fa-layer-group"></i> Stack Sprints
+              <i class="fa-solid fa-calendar-days"></i> Plan Multiple
             </button>
             <button type="button" class="btn btn-primary btn-sm" onclick="BacklogView.openCreateSprintModal()">
               <i class="fa-solid fa-plus"></i> Plan Next Sprint
@@ -3908,111 +4396,76 @@ const BacklogView = {
     `;
   },
 
-  // ── SPRINT REPORT HELPERS (shared by popup + PDF) ──
-  _sprintReportVerdict(stats) {
-    const pct = stats.completionPct;
-    if (!stats.committedCount) {
-      return { tone: 'neutral', icon: 'fa-circle-info', title: 'No work was planned in this sprint', short: 'No work planned' };
-    }
-    if (pct >= 90) return { tone: 'success', icon: 'fa-trophy', title: 'Excellent sprint — almost everything got done!', short: 'Excellent' };
-    if (pct >= 70) return { tone: 'success', icon: 'fa-thumbs-up', title: 'Solid sprint — most of the work was finished', short: 'On track' };
-    if (pct >= 40) return { tone: 'warning', icon: 'fa-scale-balanced', title: 'Partly done — some work carried over', short: 'Partly done' };
-    return { tone: 'danger', icon: 'fa-triangle-exclamation', title: 'This sprint fell short of its plan', short: 'Fell short' };
-  },
-
-  _humanStatus(status) {
-    const map = {
-      'todo': 'To do', 'backlog': 'Backlog', 'in-progress': 'In progress', 'in_progress': 'In progress',
-      'review': 'In review', 'in-review': 'In review', 'blocked': 'Blocked', 'done': 'Done'
-    };
-    if (map[status]) return map[status];
-    const s = String(status || '').replace(/[-_]+/g, ' ').trim();
-    return s ? s.charAt(0).toUpperCase() + s.slice(1) : '—';
-  },
-
-  _sprintReportData(sprint) {
-    const sprintTasks = AppState.tasks.filter(t => t.sprintId === sprint.id);
-    const stats = this._analyzeCompletedSprint(sprint, sprintTasks);
-    const { startMs, endMs } = AppState.getSprintWindowMs(sprint);
-    const verdict = this._sprintReportVerdict(stats);
-    const destination = stats.movedToSprint ? stats.movedToSprint.name : 'the backlog';
-    return {
-      stats,
-      verdict,
-      destination,
-      startLabel: Utils.formatDate(startMs),
-      endLabel: Utils.formatDate(endMs),
-      startTime: Utils.formatTimeHMS(startMs),
-      endTime: Utils.formatTimeHMS(endMs),
-      multiProject: stats.projectBreakdown.length > 1
-    };
-  },
-
-  // ── POPUP MODAL FOR COMPLETED SPRINT REPORT (user-friendly retrospective) ──
+  // ── POPUP MODAL FOR COMPLETED SPRINT RETROSPECTIVE REPORT ──
   openSprintReportModal(sprintId) {
     const sprint = AppState.sprints.find(s => s.id === sprintId);
     if (!sprint) return;
 
     const esc = Utils.escapeHTML;
-    const data = this._sprintReportData(sprint);
-    const { stats, verdict, destination, multiProject } = data;
+    const sprintTasks = AppState.tasks.filter(t => t.sprintId === sprint.id);
+    const stats = this._analyzeCompletedSprint(sprint, sprintTasks);
     const completedGroups = this._groupTasksByProject(stats.completedTasks);
     const incompleteGroups = this._groupTasksByProject(stats.incompleteTasks);
+    const { startMs, endMs } = AppState.getSprintWindowMs(sprint);
+    const startDateLabel = Utils.formatDate(startMs);
+    const startTimeHMS = Utils.formatTimeHMS(startMs);
+    const endDateLabel = Utils.formatDate(endMs);
+    const endTimeHMS = Utils.formatTimeHMS(endMs);
 
-    const carriedPct = stats.committedCount ? Math.min(100 - stats.completionPct, Math.round((stats.incompleteCount / stats.committedCount) * 100)) : 0;
+    const multiProject = stats.projectBreakdown.length > 1;
 
-    // Plain-language summary sentence
-    let summary;
-    if (!stats.committedCount) {
-      summary = 'There were no work items in this sprint, so there is nothing to report yet.';
-    } else {
-      summary = `The team finished <strong>${stats.completedCount} of ${stats.committedCount}</strong> work item${stats.committedCount === 1 ? '' : 's'}.`;
-      if (stats.incompleteCount > 0) {
-        summary += ` <strong>${stats.incompleteCount}</strong> unfinished item${stats.incompleteCount === 1 ? ' was' : 's were'} moved to <strong>${esc(destination)}</strong>.`;
-      } else {
-        summary += ' Nothing had to be carried over. 🎉';
-      }
+    // Scenario-adaptive retrospective KPIs (omit zero-signal metrics)
+    const deliveredSubParts = [];
+    if (stats.bufferCompletedCount > 0) deliveredSubParts.push(`${stats.bufferCompletedCount} done in buffer`);
+    if (stats.bufferCarryInCount > 0) deliveredSubParts.push(`${stats.bufferCarryInCount} from prior buffer`);
+    if (stats.incompleteCount > 0) {
+      deliveredSubParts.push(`${stats.incompleteCount} rolled over ${stats.movedToSprint ? `to ${stats.movedToSprint.name}` : 'to backlog'}`);
+    } else if (deliveredSubParts.length === 0) {
+      deliveredSubParts.push('100% of scope delivered');
     }
 
-    // Friendly stat cards (only show what has data)
-    const statCards = [
+    const reportKpis = [
       {
-        icon: 'fa-circle-check', tone: 'success',
-        value: `${stats.completedCount}<small> / ${stats.committedCount}</small>`,
-        label: 'Items finished',
-        help: stats.bufferCompletedCount > 0 ? `${stats.bufferCompletedCount} finished during the 2-day grace period` : 'Work items marked as done'
-      },
-      {
-        icon: 'fa-arrow-right-arrow-left', tone: stats.incompleteCount ? 'warning' : 'neutral',
-        value: `${stats.incompleteCount}`,
-        label: 'Carried over',
-        help: stats.incompleteCount ? `Moved to ${destination}` : 'Nothing left behind'
+        label: 'Items Delivered',
+        value: `${stats.completedCount}<small>/${stats.committedCount}</small>`,
+        sub: deliveredSubParts.join(' · ')
       }
     ];
     if (stats.committedPoints > 0) {
-      statCards.push({
-        icon: 'fa-bolt', tone: 'brand',
-        value: `${stats.completedPoints}<small> / ${stats.committedPoints}</small>`,
-        label: 'Story points',
-        help: `${stats.pointsPct}% of planned effort delivered`
+      reportKpis.push({
+        label: 'Points Burned',
+        value: `${stats.completedPoints}<small>/${stats.committedPoints} pts</small>`,
+        sub: `${stats.pointsPct}% point velocity`
       });
     }
     if (stats.totalTracked > 0 || stats.totalEstimate > 0) {
-      statCards.push({
-        icon: 'fa-clock', tone: 'violet',
+      reportKpis.push({
+        label: 'Time Logged',
         value: Utils.formatMinutes(stats.totalTracked),
-        label: 'Time logged',
-        help: stats.totalEstimate ? `Estimated ${Utils.formatMinutes(stats.totalEstimate)}` : 'Total time tracked'
+        sub: stats.totalEstimate ? `of ${Utils.formatMinutes(stats.totalEstimate)} estimated` : 'Logged across cycle'
       });
     }
-    if (statCards.length < 4) {
-      statCards.push({
-        icon: 'fa-calendar-days', tone: 'neutral',
-        value: `${stats.durationDays}<small> days</small>`,
-        label: 'Sprint length',
-        help: `Closed on ${stats.completedAtLabel}`
+    if (multiProject) {
+      reportKpis.push({
+        label: 'Projects',
+        value: `${stats.projectBreakdown.length}`,
+        sub: `${stats.allTasks.length} total work items`
+      });
+    } else if (reportKpis.length < 3) {
+      reportKpis.push({
+        label: 'Cycle Length',
+        value: `${stats.durationDays}d`,
+        sub: `Closed ${stats.completedAtLabel}`
       });
     }
+
+    const ringC = 2 * Math.PI * 22;
+    const ringOffset = ringC * (1 - stats.completionPct / 100);
+    const ringColor = stats.completionPct >= 80
+      ? 'var(--sp-success-dot)'
+      : stats.completionPct >= 50
+        ? 'var(--sp-warning-dot)'
+        : 'var(--sp-brand)';
 
     const renderRow = (t, isRolledOver) => this._renderCompletedSprintTaskRow(t, isRolledOver, {
       sprint,
@@ -4055,73 +4508,64 @@ const BacklogView = {
     };
 
     const bodyHTML = `
-      <div class="sprint-report-modal srp-v2">
-        <section class="srp-hero tone-${verdict.tone}">
-          <div class="srp-hero-main">
-            <span class="srp-eyebrow"><i class="fa-solid ${verdict.icon}"></i> Sprint finished · ${esc(stats.completedAtLabel)}</span>
-            <h3 class="srp-headline">${esc(verdict.title)}</h3>
-            <p class="srp-summary">${summary}</p>
-            <div class="srp-meta">
-              <span title="Started ${esc(data.startTime)} · Ended ${esc(data.endTime)}">
-                <i class="fa-regular fa-calendar"></i> ${esc(data.startLabel)} – ${esc(data.endLabel)}
+      <div class="sprint-report-modal">
+        <div class="sprint-report-banner">
+          <div class="sp-popup-summary-left">
+            <div class="sprint-report-dates">
+              <span class="sp-pill tone-success"><i class="fa-solid fa-check"></i> Completed Cycle</span>
+              <span class="sp-popup-dates">
+                <i class="fa-regular fa-calendar"></i>
+                <span class="sp-popup-dt-pair">
+                  <strong>${esc(startDateLabel)}</strong>
+                  <code class="sp-hms-badge">${esc(startTimeHMS)}</code>
+                </span>
+                <span class="sp-popup-dt-sep">→</span>
+                <span class="sp-popup-dt-pair">
+                  <strong>${esc(endDateLabel)}</strong>
+                  <code class="sp-hms-badge">${esc(endTimeHMS)}</code>
+                </span>
+                <span class="sp-popup-dt-days">(${stats.durationDays}d)</span>
               </span>
-              <span><i class="fa-regular fa-hourglass-half"></i> ${stats.durationDays} days</span>
-              ${multiProject ? `<span><i class="fa-regular fa-folder-open"></i> ${stats.projectBreakdown.length} projects</span>` : ''}
             </div>
-            ${sprint.goal ? `
-              <div class="srp-goal">
-                <i class="fa-solid fa-bullseye"></i>
-                <div><span>Sprint goal</span><p>${esc(sprint.goal)}</p></div>
-              </div>
-            ` : ''}
+            ${sprint.goal ? `<p class="sprint-report-goal">${esc(sprint.goal)}</p>` : ''}
           </div>
-          <div class="srp-score" aria-label="${stats.completionPct}% of work finished">
-            <strong>${stats.completionPct}<small>%</small></strong>
-            <span>of work finished</span>
+          <div class="sp-report-ring-wrap">
+            <div class="sp-medallion is-lg">
+              <svg viewBox="0 0 52 52" aria-hidden="true">
+                <circle class="sp-medallion-track" cx="26" cy="26" r="22"></circle>
+                <circle class="sp-medallion-fill" cx="26" cy="26" r="22"
+                  style="stroke: ${ringColor}; stroke-dasharray: ${ringC.toFixed(2)}; stroke-dashoffset: ${ringOffset.toFixed(2)};"></circle>
+              </svg>
+              <span>${stats.completionPct}%</span>
+            </div>
+            <span class="sp-report-ring-label">Delivery</span>
           </div>
-        </section>
+        </div>
 
-        ${stats.committedCount ? `
-          <section class="srp-progress" aria-label="Progress breakdown">
-            <div class="srp-progress-bar">
-              <span class="is-done" style="width:${stats.completionPct}%"></span>
-              <span class="is-carried" style="width:${carriedPct}%"></span>
-            </div>
-            <div class="srp-legend">
-              <span><i class="srp-swatch is-done"></i> Finished · ${stats.completedCount}</span>
-              ${stats.incompleteCount ? `<span><i class="srp-swatch is-carried"></i> Carried over · ${stats.incompleteCount}</span>` : ''}
-            </div>
-          </section>
-        ` : ''}
-
-        <section class="srp-stats">
-          ${statCards.map(c => `
-            <div class="srp-stat tone-${c.tone}">
-              <span class="srp-stat-icon"><i class="fa-solid ${c.icon}"></i></span>
-              <div>
-                <strong class="srp-stat-value">${c.value}</strong>
-                <span class="srp-stat-label">${c.label}</span>
-                <span class="srp-stat-help">${esc(c.help)}</span>
+        <div class="sc-kpi-wrap">
+          <div class="sc-kpi-grid" style="--kpi-cols:${reportKpis.length};">
+            ${reportKpis.map(k => `
+              <div class="sc-kpi-card">
+                <span class="sc-kpi-label">${k.label}</span>
+                <strong class="sc-kpi-value">${k.value}</strong>
+                <span class="sc-kpi-sub">${esc(k.sub)}</span>
               </div>
-            </div>
-          `).join('')}
-        </section>
+            `).join('')}
+          </div>
+        </div>
 
         ${multiProject ? `
-          <details class="srp-section" open>
-            <summary>
-              <span class="srp-section-title"><i class="fa-solid fa-layer-group"></i> How each project did</span>
-              <i class="fa-solid fa-chevron-down srp-chevron"></i>
-            </summary>
+          <div class="sprint-report-section">
+            <h4>Project Delivery Breakdown</h4>
             <div class="sprint-report-table-wrap">
               <table class="sprint-report-table">
                 <thead>
                   <tr>
                     <th>Project</th>
-                    <th>Finished</th>
+                    <th>Delivered</th>
                     ${stats.committedPoints > 0 ? '<th>Points</th>' : ''}
-                    ${stats.totalTracked > 0 ? '<th>Time logged</th>' : ''}
-                    <th>Progress</th>
+                    ${stats.totalTracked > 0 ? '<th>Logged</th>' : ''}
+                    <th>Rate</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4130,9 +4574,10 @@ const BacklogView = {
                       <td>
                         <span class="sc-dot" style="background:${pb.project.color || '#0057d2'};margin-right:6px;"></span>
                         <strong>${esc(pb.project.name)}</strong>
+                        ${pb.project.key ? `<span class="sc-proj-key" style="margin-left:4px;">${esc(pb.project.key)}</span>` : ''}
                       </td>
-                      <td>${pb.done} of ${pb.total}</td>
-                      ${stats.committedPoints > 0 ? `<td>${pb.ptsDone} of ${pb.ptsTotal}</td>` : ''}
+                      <td>${pb.done} / ${pb.total}</td>
+                      ${stats.committedPoints > 0 ? `<td>${pb.ptsDone} / ${pb.ptsTotal} pts</td>` : ''}
                       ${stats.totalTracked > 0 ? `<td>${Utils.formatMinutes(pb.tracked)}</td>` : ''}
                       <td>
                         <div class="sp-table-rate">
@@ -4145,40 +4590,37 @@ const BacklogView = {
                 </tbody>
               </table>
             </div>
-          </details>
+          </div>
         ` : ''}
 
-        <details class="srp-section" open>
-          <summary>
-            <span class="srp-section-title"><i class="fa-solid fa-circle-check is-success"></i> What got done <span class="sp-count-pill is-success">${stats.completedTasks.length}</span></span>
-            <i class="fa-solid fa-chevron-down srp-chevron"></i>
-          </summary>
+        <div class="sprint-report-section">
+          <div class="sc-tasks-section-head">
+            <h4>Delivered Work Items <span class="sp-count-pill is-success">${stats.completedTasks.length}</span></h4>
+          </div>
           ${completedGroups.length
         ? renderGroupList(completedGroups, false)
-        : '<div class="sc-empty-box">No work items were finished in this sprint.</div>'}
-        </details>
+        : '<div class="sc-empty-box">No completed work items recorded in this sprint.</div>'}
+        </div>
 
         ${incompleteGroups.length ? `
-          <details class="srp-section" open>
-            <summary>
-              <span class="srp-section-title"><i class="fa-solid fa-share is-warning"></i> Not finished — moved to ${esc(destination)} <span class="sp-count-pill">${stats.incompleteTasks.length}</span></span>
-              <i class="fa-solid fa-chevron-down srp-chevron"></i>
-            </summary>
+          <div class="sprint-report-section">
+            <div class="sc-tasks-section-head">
+              <h4>Rolled-Over Work Items <span class="sp-count-pill">${stats.incompleteTasks.length}</span></h4>
+              <span class="sp-muted-meta">${stats.movedToSprint ? `Moved to ${esc(stats.movedToSprint.name)}` : 'Returned to Backlog'}</span>
+            </div>
             ${renderGroupList(incompleteGroups, true)}
-          </details>
+          </div>
         ` : ''}
-
-        <p class="srp-hint"><i class="fa-regular fa-lightbulb"></i> Tip: click any work item to open its full details.</p>
       </div>
     `;
 
     Modal.open({
-      title: `<i class="fa-solid fa-flag-checkered"></i> Sprint Report · ${esc(sprint.name)}`,
+      title: `<i class="fa-solid fa-chart-pie"></i> Retrospective: ${esc(sprint.name)}`,
       body: bodyHTML,
       size: 'xl',
       footerButtons: [
         {
-          text: '<i class="fa-regular fa-pen-to-square"></i> Edit sprint',
+          text: 'Edit Cycle',
           class: 'btn-ghost',
           onClick: () => {
             Modal.close();
@@ -4186,22 +4628,14 @@ const BacklogView = {
           }
         },
         {
-          text: '<i class="fa-solid fa-rotate-left"></i> Reopen sprint',
+          text: 'Reopen Cycle',
           class: 'btn-secondary',
           onClick: () => {
-            Modal.confirm(
-              'Reopen this sprint?',
-              `<strong>${esc(sprint.name)}</strong> will become active again so you can keep working on it.`,
-              () => AppState.reopenSprint(sprint.id)
-            );
+            AppState.reopenSprint(sprint.id);
+            Modal.close();
           }
         },
-        {
-          text: '<i class="fa-solid fa-file-arrow-down"></i> Download PDF',
-          class: 'btn-primary',
-          onClick: (e) => this.downloadSprintReportPDF(sprint.id, e && e.currentTarget)
-        },
-        { text: 'Close', class: 'btn-secondary', onClick: () => Modal.close() }
+        { text: 'Close', class: 'btn-primary', onClick: () => Modal.close() }
       ]
     });
 
@@ -4435,7 +4869,6 @@ const BacklogView = {
       sectionTitle('How each project did');
       const head = ['Project', 'Finished'];
       if (stats.committedPoints > 0) head.push('Points');
-      if (stats.totalTracked > 0) head.push('Time logged');
       head.push('Progress');
       doc.autoTable({
         ...tableDefaults,
@@ -4444,7 +4877,6 @@ const BacklogView = {
         body: stats.projectBreakdown.map(pb => {
           const row = [clean(pb.project.name), `${pb.done} of ${pb.total}`];
           if (stats.committedPoints > 0) row.push(`${pb.ptsDone} of ${pb.ptsTotal}`);
-          if (stats.totalTracked > 0) row.push(clean(Utils.formatMinutes(pb.tracked)));
           row.push(`${pb.pct}%`);
           return row;
         })
@@ -4458,16 +4890,15 @@ const BacklogView = {
       doc.autoTable({
         ...tableDefaults,
         startY: y,
-        head: [['ID', 'Work item', 'Project', 'Priority', 'Points', 'Time logged']],
+        head: [['ID', 'Work item', 'Project', 'Priority', 'Points']],
         body: stats.completedTasks.map(t => [
           clean(t.key || ''),
           clean(t.title || 'Untitled') + (stats.bufferCompletedIds.has(t.id) ? '  (finished in grace period)' : ''),
           clean(projectName(t)),
           clean(this._humanStatus(t.priority)),
-          t.storyPoints ? String(t.storyPoints) : '-',
-          t.trackedTime ? clean(Utils.formatMinutes(t.trackedTime)) : '-'
+          t.storyPoints ? String(t.storyPoints) : '-'
         ]),
-        columnStyles: { 0: { cellWidth: 56, fontStyle: 'bold' }, 1: { cellWidth: 'auto' }, 4: { halign: 'center', cellWidth: 42 }, 5: { cellWidth: 62 } }
+        columnStyles: { 0: { cellWidth: 56, fontStyle: 'bold' }, 1: { cellWidth: 'auto' }, 4: { halign: 'center', cellWidth: 42 } }
       });
       y = doc.lastAutoTable.finalY + 24;
     } else {
