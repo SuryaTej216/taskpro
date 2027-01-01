@@ -23,7 +23,8 @@ const ContextMenu = {
     this.activeTask = task;
 
     const activeSprint = AppState.sprints.find(s => s.status === 'active');
-    const isInSprint = !!task.sprintId;
+    const isInSprint = !!(task.sprintId && AppState.sprints.some(s => s.id === task.sprintId));
+    const canAddToSprint = !!(activeSprint && !isInSprint && task.status !== 'done');
 
     this.menuEl.innerHTML = `
       <div class="context-menu-item" id="ctx-edit">
@@ -42,7 +43,7 @@ const ContextMenu = {
         <i class="fa-regular fa-copy"></i> Duplicate
       </div>
       <div class="context-menu-divider"></div>
-      ${activeSprint && !isInSprint ? `
+      ${canAddToSprint ? `
         <div class="context-menu-item" id="ctx-sprint-add">
           <i class="fa-solid fa-person-running"></i> Move to Active Sprint
         </div>
@@ -116,6 +117,10 @@ const ContextMenu = {
     const ctxSprintAdd = document.getElementById('ctx-sprint-add');
     if (ctxSprintAdd && activeSprint) {
       ctxSprintAdd.addEventListener('click', () => {
+        if (task.status === 'done') {
+          Toast.warning('Completed tasks cannot be added to a sprint.');
+          return;
+        }
         AppState.updateTask(task.id, { sprintId: activeSprint.id });
         Toast.success(`Moved ${task.key} to ${activeSprint.name}`);
       });

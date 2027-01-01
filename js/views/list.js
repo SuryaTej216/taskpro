@@ -1378,9 +1378,26 @@ const ListView = {
           const val = e.target.value;
           if (!val) return;
           const sprintId = val === '__backlog__' ? null : val;
-          const ids = Array.from(this.selectedTaskIds);
-          AppState.bulkUpdateTasks(ids, { sprintId });
-          Toast.success(`Assigned ${ids.length} task(s) to ${sprintId ? 'sprint' : 'unassigned'}.`);
+          const allIds = Array.from(this.selectedTaskIds);
+          if (sprintId) {
+            const eligibleIds = allIds.filter(id => {
+              const t = AppState.tasks.find(x => x.id === id);
+              return t && t.status !== 'done';
+            });
+            const skippedCount = allIds.length - eligibleIds.length;
+            if (eligibleIds.length === 0) {
+              Toast.warning('Completed tasks cannot be added to a sprint.');
+              this.render(container);
+              return;
+            }
+            AppState.bulkUpdateTasks(eligibleIds, { sprintId });
+            Toast.success(skippedCount > 0
+              ? `Assigned ${eligibleIds.length} open task(s) to sprint (${skippedCount} done task(s) skipped).`
+              : `Assigned ${eligibleIds.length} task(s) to sprint.`);
+          } else {
+            AppState.bulkUpdateTasks(allIds, { sprintId: null });
+            Toast.success(`Assigned ${allIds.length} task(s) to unassigned.`);
+          }
           this.selectedTaskIds.clear();
           this.render(container);
         });

@@ -60,8 +60,39 @@ const AppState = {
       this.settings.autoSyncChecklistSubtasks = true;
     }
 
+    // Heal any task references left dangling by previously deleted sprints
+    const validSprintIds = new Set((this.sprints || []).map(s => s.id));
+    let sprintRefsCleaned = false;
+    this.tasks.forEach(t => {
+      if (t.sprintId && !validSprintIds.has(t.sprintId)) {
+        t.sprintId = null;
+        sprintRefsCleaned = true;
+      }
+      if (t.bufferSprintId && !validSprintIds.has(t.bufferSprintId)) {
+        t.bufferSprintId = null;
+        t.bufferTargetSprintId = null;
+        t.bufferEndsAt = null;
+        sprintRefsCleaned = true;
+      }
+      if (t.bufferTargetSprintId && !validSprintIds.has(t.bufferTargetSprintId)) {
+        t.bufferTargetSprintId = null;
+        sprintRefsCleaned = true;
+      }
+      if (t.completedInSprintId && !validSprintIds.has(t.completedInSprintId)) {
+        t.completedInSprintId = null;
+        sprintRefsCleaned = true;
+      }
+      if (Array.isArray(t.failedSprintIds)) {
+        const filtered = t.failedSprintIds.filter(id => validSprintIds.has(id));
+        if (filtered.length !== t.failedSprintIds.length) {
+          t.failedSprintIds = filtered;
+          sprintRefsCleaned = true;
+        }
+      }
+    });
+
     // Ensure all subtasks have default 1 story points if unset or 0
-    let subtasksUpdated = false;
+    let subtasksUpdated = sprintRefsCleaned;
     this.tasks.forEach(t => {
       if ((t.type === 'subtask' || t.parentId) && (t.storyPoints === undefined || t.storyPoints === null || t.storyPoints === 0)) {
         t.storyPoints = 1;
@@ -327,6 +358,19 @@ const AppState = {
       updates.completedInSprintId = null;
     }
 
+    // Never keep a dangling sprintId or assign an already-done task to a sprint
+    if (updates.sprintId !== undefined && updates.sprintId !== null) {
+      if (updates.sprintId && !this.sprints.some(s => s.id === updates.sprintId)) {
+        updates = { ...updates, sprintId: null };
+      } else {
+        const nextStatus = updates.status !== undefined ? updates.status : oldTask.status;
+        if (updates.sprintId !== oldTask.sprintId && oldTask.status === 'done' && nextStatus === 'done') {
+          updates = { ...updates };
+          delete updates.sprintId;
+        }
+      }
+    }
+
     // Clear buffer state if user manually assigns the task into a sprint
     if (updates.sprintId && updates.sprintId !== oldTask.sprintId && (oldTask.bufferSprintId || oldTask.bufferTargetSprintId)) {
       updates.bufferSprintId = null;
@@ -458,15 +502,41 @@ const AppState = {
     const previousStates = [];
     let updatedCount = 0;
 
+    // Normalize dangling sprintId up front
+    const assigningToSprintId = updates.sprintId !== undefined ? updates.sprintId : undefined;
+    const validSprintIds = assigningToSprintId ? new Set(this.sprints.map(s => s.id)) : null;
+    const sanitizedUpdates = (assigningToSprintId && !validSprintIds.has(assigningToSprintId))
+      ? { ...updates, sprintId: null }
+      : updates;
+
     this.tasks = this.tasks.map(t => {
       if (!idSet.has(t.id)) return t;
+
+      // Do not allow assigning already-completed (done) tasks into a different sprint
+      const nextStatus = sanitizedUpdates.status !== undefined ? sanitizedUpdates.status : t.status;
+      if (sanitizedUpdates.sprintId && sanitizedUpdates.sprintId !== t.sprintId && t.status === 'done' && nextStatus === 'done') {
+        const withoutSprint = { ...sanitizedUpdates };
+        delete withoutSprint.sprintId;
+        if (Object.keys(withoutSprint).length === 0) return t;
+        previousStates.push({ ...t });
+        updatedCount++;
+        return { ...t, ...withoutSprint, updatedAt: now };
+      }
+
       previousStates.push({ ...t });
       updatedCount++;
 
-      const updated = { ...t, ...updates, updatedAt: now };
+      const updated = { ...t, ...sanitizedUpdates, updatedAt: now };
+
+      // Clear buffer state when manually assigning the task into a sprint
+      if (sanitizedUpdates.sprintId && sanitizedUpdates.sprintId !== t.sprintId && (t.bufferSprintId || t.bufferTargetSprintId || t.bufferEndsAt)) {
+        updated.bufferSprintId = null;
+        updated.bufferTargetSprintId = null;
+        updated.bufferEndsAt = null;
+      }
 
       // Handle status completion timestamp & sprint tracking
-      if (updates.status && updates.status === 'done' && t.status !== 'done') {
+      if (sanitizedUpdates.status && sanitizedUpdates.status === 'done' && t.status !== 'done') {
         updated.completedAt = now;
         const activeSprintId = updates.sprintId !== undefined ? updates.sprintId : t.sprintId;
         if (activeSprintId) {
@@ -1137,7 +1207,11 @@ const AppState = {
     if (created.length > 0) {
       StorageService.set(StorageService.KEYS.SPRINTS, this.sprints);
       this.emit('sprints:changed', { action: 'stack_create', sprints: created });
-      Toast.success(`Stacked ${created.length} sprint cycle(s) in constant intervals!`);
+      const countLabel = created.length === 1 ? 'sprint' : 'sprints';
+      const firstStart = Utils.formatDate(created[0].startDate);
+      const lastEnd = Utils.formatDate(created[created.length - 1].endDate);
+      const rangeNote = firstStart && lastEnd ? ` (${firstStart} – ${lastEnd})` : '';
+      Toast.success(`Created ${created.length} ${countLabel}${rangeNote}!`);
 
       if (typeof Automations !== 'undefined' && Automations.checkSprintSchedule) {
         setTimeout(() => Automations.checkSprintSchedule(), 60);
@@ -1177,12 +1251,65 @@ const AppState = {
       if (returnTasksToBacklog) {
         let count = 0;
         this.tasks.forEach(t => {
+          let changed = false;
           if (t.sprintId === sprintId) {
             t.sprintId = null;
-            count++;
+            changed = true;
           }
+          if (t.bufferSprintId === sprintId) {
+            t.bufferSprintId = null;
+            t.bufferTargetSprintId = null;
+            t.bufferEndsAt = null;
+            changed = true;
+          }
+          if (t.bufferTargetSprintId === sprintId) {
+            t.bufferTargetSprintId = null;
+            changed = true;
+          }
+          if (t.completedInSprintId === sprintId) {
+            t.completedInSprintId = null;
+            changed = true;
+          }
+          if (Array.isArray(t.failedSprintIds) && t.failedSprintIds.includes(sprintId)) {
+            t.failedSprintIds = t.failedSprintIds.filter(id => id !== sprintId);
+            changed = true;
+          }
+          if (changed) count++;
         });
         if (count > 0) {
+          StorageService.set(StorageService.KEYS.TASKS, this.tasks);
+          this.emit('tasks:changed', { action: 'bulk_update' });
+        }
+      } else {
+        // Still clear stale sprint pointers so tasks from a deleted sprint never become unassignable
+        let cleaned = 0;
+        this.tasks.forEach(t => {
+          let changed = false;
+          if (t.sprintId === sprintId) {
+            t.sprintId = null;
+            changed = true;
+          }
+          if (t.bufferSprintId === sprintId) {
+            t.bufferSprintId = null;
+            t.bufferTargetSprintId = null;
+            t.bufferEndsAt = null;
+            changed = true;
+          }
+          if (t.bufferTargetSprintId === sprintId) {
+            t.bufferTargetSprintId = null;
+            changed = true;
+          }
+          if (t.completedInSprintId === sprintId) {
+            t.completedInSprintId = null;
+            changed = true;
+          }
+          if (Array.isArray(t.failedSprintIds) && t.failedSprintIds.includes(sprintId)) {
+            t.failedSprintIds = t.failedSprintIds.filter(id => id !== sprintId);
+            changed = true;
+          }
+          if (changed) cleaned++;
+        });
+        if (cleaned > 0) {
           StorageService.set(StorageService.KEYS.TASKS, this.tasks);
           this.emit('tasks:changed', { action: 'bulk_update' });
         }
@@ -1203,170 +1330,170 @@ const AppState = {
     }
   },
 
-    startSprint(sprintId, options = {}) {
-      const sprint = this.sprints.find(s => s.id === sprintId);
-      if (!sprint) return false;
+  startSprint(sprintId, options = {}) {
+    const sprint = this.sprints.find(s => s.id === sprintId);
+    if (!sprint) return false;
 
-      // Check if another sprint is currently active
-      const active = this.sprints.find(s => s.status === 'active' && s.id !== sprintId);
-      if (active) {
-        if (!options.silent) {
-          Toast.warning(`Another sprint ("${active.name}") is currently active. Complete it first.`);
-        }
-        return false;
+    // Check if another sprint is currently active
+    const active = this.sprints.find(s => s.status === 'active' && s.id !== sprintId);
+    if (active) {
+      if (!options.silent) {
+        Toast.warning(`Another sprint ("${active.name}") is currently active. Complete it first.`);
       }
+      return false;
+    }
 
-      sprint.status = 'active';
-      sprint.startedAt = new Date().toISOString();
-      StorageService.set(StorageService.KEYS.SPRINTS, this.sprints);
-      this.emit('sprints:changed', { action: 'start', sprint });
-      if (options.reason === 'auto_schedule') {
-        Toast.info(`Auto-Pilot opened sprint "${sprint.name}" on schedule!`);
-      } else if (!options.silent) {
-        Toast.success(`Started sprint "${sprint.name}"!`);
-      }
-      return true;
-    },
+    sprint.status = 'active';
+    sprint.startedAt = new Date().toISOString();
+    StorageService.set(StorageService.KEYS.SPRINTS, this.sprints);
+    this.emit('sprints:changed', { action: 'start', sprint });
+    if (options.reason === 'auto_schedule') {
+      Toast.info(`Auto-Pilot opened sprint "${sprint.name}" on schedule!`);
+    } else if (!options.silent) {
+      Toast.success(`Started sprint "${sprint.name}"!`);
+    }
+    return true;
+  },
 
-      completeSprint(sprintId, moveToNextSprintId = undefined, options = {}) {
-        const sprint = this.sprints.find(s => s.id === sprintId);
-        if (!sprint) return;
+  completeSprint(sprintId, moveToNextSprintId = undefined, options = {}) {
+    const sprint = this.sprints.find(s => s.id === sprintId);
+    if (!sprint) return;
 
-        // Automatically resolve next scheduled sprint if not explicitly passed
-        let resolvedNextId = moveToNextSprintId;
-        if (resolvedNextId === undefined) {
-          const nextScheduled = this.getNextScheduledSprint(sprintId);
-          resolvedNextId = nextScheduled ? nextScheduled.id : null;
-        }
+    // Automatically resolve next scheduled sprint if not explicitly passed
+    let resolvedNextId = moveToNextSprintId;
+    if (resolvedNextId === undefined) {
+      const nextScheduled = this.getNextScheduledSprint(sprintId);
+      resolvedNextId = nextScheduled ? nextScheduled.id : null;
+    }
 
-        const now = new Date().toISOString();
-        const sprintTasks = this.tasks.filter(t => t.sprintId === sprintId);
-        const completed = sprintTasks.filter(t => t.status === 'done');
-        const incomplete = sprintTasks.filter(t => t.status !== 'done');
+    const now = new Date().toISOString();
+    const sprintTasks = this.tasks.filter(t => t.sprintId === sprintId);
+    const completed = sprintTasks.filter(t => t.status === 'done');
+    const incomplete = sprintTasks.filter(t => t.status !== 'done');
 
-        sprint.status = 'completed';
-        sprint.completedAt = now;
-        sprint.bufferExpiredHandled = false;
-        sprint.completionSnapshot = {
-          completedAt: now,
-          committedTaskIds: sprintTasks.map(t => t.id),
-          completedTaskIds: completed.map(t => t.id),
-          incompleteTaskIds: incomplete.map(t => t.id),
-          movedToSprintId: resolvedNextId || null,
-          committedCount: sprintTasks.length,
-          completedCount: completed.length,
-          incompleteCount: incomplete.length,
-          committedPoints: sprintTasks.reduce((sum, t) => sum + (Number(t.storyPoints) || 0), 0),
-          completedPoints: completed.reduce((sum, t) => sum + (Number(t.storyPoints) || 0), 0),
-          incompletePoints: incomplete.reduce((sum, t) => sum + (Number(t.storyPoints) || 0), 0),
-          totalTrackedTime: sprintTasks.reduce((sum, t) => sum + (Number(t.trackedTime) || 0), 0),
-          totalEstimate: sprintTasks.reduce((sum, t) => sum + (Number(t.estimate) || 0), 0)
-        };
-
-        // Stamp completed tasks with this sprint ID
-        completed.forEach(t => {
-          t.completedInSprintId = sprintId;
-          if (Array.isArray(t.failedSprintIds)) {
-            t.failedSprintIds = t.failedSprintIds.filter(id => id !== sprintId);
-          }
-        });
-
-        // Hold incomplete tasks in the 2-day buffer (they move to the next sprint once the buffer expires)
-        const bufferEndsAt = new Date(Date.now() + this.SPRINT_BUFFER_MS).toISOString();
-        incomplete.forEach(t => {
-          const existingFailed = Array.isArray(t.failedSprintIds) ? [...t.failedSprintIds] : [];
-          if (!existingFailed.includes(sprintId)) {
-            existingFailed.push(sprintId);
-          }
-          t.failedSprintIds = existingFailed;
-          t.sprintId = null;
-          t.bufferSprintId = sprintId;
-          t.bufferTargetSprintId = resolvedNextId || null;
-          t.bufferEndsAt = bufferEndsAt;
-        });
-
-        // Auto-activate the next sprint if requested or if its start window has arrived
-        let autoStartedNext = null;
-        if (resolvedNextId && options.autoActivateNext !== false) {
-          const nextSprintObj = this.sprints.find(s => s.id === resolvedNextId);
-          const anyOtherActive = this.sprints.some(s => s.status === 'active' && s.id !== sprintId);
-          if (nextSprintObj && nextSprintObj.status === 'planned' && !anyOtherActive) {
-            const { startMs } = this.getSprintWindowMs(nextSprintObj);
-            if (options.forceActivateNext || startMs <= Date.now()) {
-              nextSprintObj.status = 'active';
-              nextSprintObj.startedAt = now;
-              autoStartedNext = nextSprintObj;
-            }
-          }
-        }
-
-        StorageService.set(StorageService.KEYS.SPRINTS, this.sprints);
-        StorageService.set(StorageService.KEYS.TASKS, this.tasks);
-        this.emit('sprints:changed', { action: 'complete', sprint, nextSprintId: resolvedNextId });
-        this.emit('tasks:changed', { action: 'bulk_update' });
-
-        const targetSprint = resolvedNextId ? this.sprints.find(s => s.id === resolvedNextId) : null;
-        if (incomplete.length > 0 && targetSprint) {
-          Toast.success(`Completed "${sprint.name}" · ${incomplete.length} pending item(s) placed in 2-day Buffer (moves to "${targetSprint.name}" after buffer)${autoStartedNext ? ' · Next sprint active' : ''}!`);
-        } else if (incomplete.length > 0) {
-          Toast.success(`Completed "${sprint.name}" · ${incomplete.length} pending item(s) placed in 2-day Buffer!`);
-        } else {
-          Toast.success(`Completed sprint "${sprint.name}"!`);
-        }
-      },
-
-      reopenSprint(sprintId) {
-        const sprint = this.sprints.find(s => s.id === sprintId);
-        if (!sprint) return false;
-
-        sprint.status = 'planned';
-        StorageService.set(StorageService.KEYS.SPRINTS, this.sprints);
-        this.emit('sprints:changed', { action: 'reopen', sprint });
-        Toast.info(`Reopened sprint "${sprint.name}" as a planned sprint.`);
-        return true;
-      },
-
-      // -------------------------------------------------------------
-      // COMMENTS & ACTIVITY LOG
-      // -------------------------------------------------------------
-
-      addComment(taskId, text) {
-        if (!text || !text.trim()) return null;
-        const newComment = {
-          id: Utils.generateId('comm_'),
-          taskId,
-          text: text.trim(),
-          authorName: 'Surya Tej',
-          authorInitials: 'ST',
-          createdAt: new Date().toISOString()
-        };
-        this.comments.push(newComment);
-        StorageService.set(StorageService.KEYS.COMMENTS, this.comments);
-        this.addActivityLog(taskId, 'comment_added', 'Added a comment to discussion');
-        this.emit('comments:changed', { taskId });
-        return newComment;
-      },
-
-      deleteComment(commentId) {
-        const comm = this.comments.find(c => c.id === commentId);
-        if (!comm) return;
-        this.comments = this.comments.filter(c => c.id !== commentId);
-        StorageService.set(StorageService.KEYS.COMMENTS, this.comments);
-        this.addActivityLog(comm.taskId, 'comment_deleted', 'Deleted a comment');
-        this.emit('comments:changed', { taskId: comm.taskId });
-      },
-
-      addActivityLog(taskId, action, details) {
-        const entry = {
-          id: Utils.generateId('act_'),
-          taskId,
-          action,
-          details,
-          timestamp: new Date().toISOString()
-        };
-        this.activity.unshift(entry);
-        if (this.activity.length > 500) this.activity.pop();
-        StorageService.set(StorageService.KEYS.ACTIVITY, this.activity);
-        this.emit('activity:changed', { taskId });
-      }
+    sprint.status = 'completed';
+    sprint.completedAt = now;
+    sprint.bufferExpiredHandled = false;
+    sprint.completionSnapshot = {
+      completedAt: now,
+      committedTaskIds: sprintTasks.map(t => t.id),
+      completedTaskIds: completed.map(t => t.id),
+      incompleteTaskIds: incomplete.map(t => t.id),
+      movedToSprintId: resolvedNextId || null,
+      committedCount: sprintTasks.length,
+      completedCount: completed.length,
+      incompleteCount: incomplete.length,
+      committedPoints: sprintTasks.reduce((sum, t) => sum + (Number(t.storyPoints) || 0), 0),
+      completedPoints: completed.reduce((sum, t) => sum + (Number(t.storyPoints) || 0), 0),
+      incompletePoints: incomplete.reduce((sum, t) => sum + (Number(t.storyPoints) || 0), 0),
+      totalTrackedTime: sprintTasks.reduce((sum, t) => sum + (Number(t.trackedTime) || 0), 0),
+      totalEstimate: sprintTasks.reduce((sum, t) => sum + (Number(t.estimate) || 0), 0)
     };
+
+    // Stamp completed tasks with this sprint ID
+    completed.forEach(t => {
+      t.completedInSprintId = sprintId;
+      if (Array.isArray(t.failedSprintIds)) {
+        t.failedSprintIds = t.failedSprintIds.filter(id => id !== sprintId);
+      }
+    });
+
+    // Hold incomplete tasks in the 2-day buffer (they move to the next sprint once the buffer expires)
+    const bufferEndsAt = new Date(Date.now() + this.SPRINT_BUFFER_MS).toISOString();
+    incomplete.forEach(t => {
+      const existingFailed = Array.isArray(t.failedSprintIds) ? [...t.failedSprintIds] : [];
+      if (!existingFailed.includes(sprintId)) {
+        existingFailed.push(sprintId);
+      }
+      t.failedSprintIds = existingFailed;
+      t.sprintId = null;
+      t.bufferSprintId = sprintId;
+      t.bufferTargetSprintId = resolvedNextId || null;
+      t.bufferEndsAt = bufferEndsAt;
+    });
+
+    // Auto-activate the next sprint if requested or if its start window has arrived
+    let autoStartedNext = null;
+    if (resolvedNextId && options.autoActivateNext !== false) {
+      const nextSprintObj = this.sprints.find(s => s.id === resolvedNextId);
+      const anyOtherActive = this.sprints.some(s => s.status === 'active' && s.id !== sprintId);
+      if (nextSprintObj && nextSprintObj.status === 'planned' && !anyOtherActive) {
+        const { startMs } = this.getSprintWindowMs(nextSprintObj);
+        if (options.forceActivateNext || startMs <= Date.now()) {
+          nextSprintObj.status = 'active';
+          nextSprintObj.startedAt = now;
+          autoStartedNext = nextSprintObj;
+        }
+      }
+    }
+
+    StorageService.set(StorageService.KEYS.SPRINTS, this.sprints);
+    StorageService.set(StorageService.KEYS.TASKS, this.tasks);
+    this.emit('sprints:changed', { action: 'complete', sprint, nextSprintId: resolvedNextId });
+    this.emit('tasks:changed', { action: 'bulk_update' });
+
+    const targetSprint = resolvedNextId ? this.sprints.find(s => s.id === resolvedNextId) : null;
+    if (incomplete.length > 0 && targetSprint) {
+      Toast.success(`Completed "${sprint.name}" · ${incomplete.length} pending item(s) placed in 2-day Buffer (moves to "${targetSprint.name}" after buffer)${autoStartedNext ? ' · Next sprint active' : ''}!`);
+    } else if (incomplete.length > 0) {
+      Toast.success(`Completed "${sprint.name}" · ${incomplete.length} pending item(s) placed in 2-day Buffer!`);
+    } else {
+      Toast.success(`Completed sprint "${sprint.name}"!`);
+    }
+  },
+
+  reopenSprint(sprintId) {
+    const sprint = this.sprints.find(s => s.id === sprintId);
+    if (!sprint) return false;
+
+    sprint.status = 'planned';
+    StorageService.set(StorageService.KEYS.SPRINTS, this.sprints);
+    this.emit('sprints:changed', { action: 'reopen', sprint });
+    Toast.info(`Reopened sprint "${sprint.name}" as a planned sprint.`);
+    return true;
+  },
+
+  // -------------------------------------------------------------
+  // COMMENTS & ACTIVITY LOG
+  // -------------------------------------------------------------
+
+  addComment(taskId, text) {
+    if (!text || !text.trim()) return null;
+    const newComment = {
+      id: Utils.generateId('comm_'),
+      taskId,
+      text: text.trim(),
+      authorName: 'Surya Tej',
+      authorInitials: 'ST',
+      createdAt: new Date().toISOString()
+    };
+    this.comments.push(newComment);
+    StorageService.set(StorageService.KEYS.COMMENTS, this.comments);
+    this.addActivityLog(taskId, 'comment_added', 'Added a comment to discussion');
+    this.emit('comments:changed', { taskId });
+    return newComment;
+  },
+
+  deleteComment(commentId) {
+    const comm = this.comments.find(c => c.id === commentId);
+    if (!comm) return;
+    this.comments = this.comments.filter(c => c.id !== commentId);
+    StorageService.set(StorageService.KEYS.COMMENTS, this.comments);
+    this.addActivityLog(comm.taskId, 'comment_deleted', 'Deleted a comment');
+    this.emit('comments:changed', { taskId: comm.taskId });
+  },
+
+  addActivityLog(taskId, action, details) {
+    const entry = {
+      id: Utils.generateId('act_'),
+      taskId,
+      action,
+      details,
+      timestamp: new Date().toISOString()
+    };
+    this.activity.unshift(entry);
+    if (this.activity.length > 500) this.activity.pop();
+    StorageService.set(StorageService.KEYS.ACTIVITY, this.activity);
+    this.emit('activity:changed', { taskId });
+  }
+};

@@ -75,9 +75,10 @@ const BacklogView = {
 
     const nonBufferTasks = filteredTasks.filter(t => !bufferTaskIds.has(t.id));
 
+    const validSprintIds = new Set((AppState.sprints || []).map(s => s.id));
     const activeTasks = activeSprint ? nonBufferTasks.filter(t => t.sprintId === activeSprint.id) : [];
     const backlogTasks = nonBufferTasks
-      .filter(t => !t.sprintId && t.status !== 'done' && t.status !== 'cancelled')
+      .filter(t => (!t.sprintId || !validSprintIds.has(t.sprintId)) && t.status !== 'done' && t.status !== 'cancelled')
       .sort((a, b) => this._sortByItemId(a, b));
 
     const plannedTotalItems = plannedSprints.reduce(
@@ -371,6 +372,10 @@ const BacklogView = {
           const task = AppState.tasks.find(t => t.id === taskId);
           const sprint = AppState.sprints.find(s => s.id === targetSprintId);
           if (task && sprint) {
+            if (task.status === 'done') {
+              Toast.warning('Completed tasks cannot be added to a sprint.');
+              return;
+            }
             const updates = { sprintId: targetSprintId };
             if (task.status === 'backlog') updates.status = 'todo';
             AppState.updateTask(taskId, updates);
@@ -571,6 +576,10 @@ const BacklogView = {
 
         const updates = {};
         if (targetSprintId && task.sprintId !== targetSprintId) {
+          if (task.status === 'done' && targetStatus === 'done') {
+            Toast.warning('Completed tasks cannot be added to a sprint.');
+            return;
+          }
           updates.sprintId = targetSprintId;
         }
         if (task.status !== targetStatus) {
@@ -609,7 +618,14 @@ const BacklogView = {
 
         const targetSprintId = zone.dataset.sprintId || null;
         const task = AppState.tasks.find(t => t.id === taskId);
-        if (!task || (task.sprintId || null) === targetSprintId) return;
+        if (!task) return;
+        const validSprintIds = new Set((AppState.sprints || []).map(s => s.id));
+        const effectiveSprintId = (task.sprintId && validSprintIds.has(task.sprintId)) ? task.sprintId : null;
+        if (effectiveSprintId === targetSprintId) return;
+        if (targetSprintId && task.status === 'done') {
+          Toast.warning('Completed tasks cannot be added to a sprint.');
+          return;
+        }
 
         const updates = { sprintId: targetSprintId };
         if (targetSprintId && task.status === 'backlog') {
@@ -705,7 +721,12 @@ const BacklogView = {
     const sprint = AppState.sprints.find(s => s.id === sprintId);
     if (!sprint) return;
 
-    const availableTasks = AppState.tasks.filter(t => t.sprintId !== sprintId);
+    const validSprintIds = new Set((AppState.sprints || []).map(s => s.id));
+    const availableTasks = AppState.tasks.filter(t => {
+      if (t.status === 'done') return false;
+      const effectiveSprintId = (t.sprintId && validSprintIds.has(t.sprintId)) ? t.sprintId : null;
+      return effectiveSprintId !== sprintId;
+    });
     const showProjectFilter = (AppState.projects || []).length > 1;
 
     const modalBody = `
@@ -723,11 +744,12 @@ const BacklogView = {
             </select>
           ` : ''}
           <select id="add-task-filter-status" class="form-select" aria-label="Filter by status">
-            <option value="">All statuses</option>
+            <option value="">All open statuses</option>
             <option value="backlog">Backlog</option>
             <option value="todo">To Do</option>
             <option value="inprogress">In Progress</option>
             <option value="inreview">In Review</option>
+            <option value="blocked">Blocked</option>
           </select>
           <select id="add-task-filter-assignment" class="form-select" aria-label="Filter by sprint assignment">
             <option value="">All items</option>
@@ -766,7 +788,16 @@ const BacklogView = {
               Toast.warning('Select at least one work item.');
               return;
             }
-            const ids = Array.from(checked).map(cb => cb.dataset.taskId);
+            const ids = Array.from(checked)
+              .map(cb => cb.dataset.taskId)
+              .filter(id => {
+                const t = AppState.tasks.find(x => x.id === id);
+                return t && t.status !== 'done';
+              });
+            if (ids.length === 0) {
+              Toast.warning('Only tasks that are not done can be added to a sprint.');
+              return;
+            }
             AppState.bulkUpdateTasks(ids, { sprintId });
             Modal.close();
             Toast.success(`Committed ${ids.length} item(s) to ${sprint.name}`);
@@ -857,7 +888,12 @@ const BacklogView = {
       const assignVal = assignmentFilter ? assignmentFilter.value : '';
       const projectVal = projectFilter ? projectFilter.value : '';
 
-      let tasks = AppState.tasks.filter(t => t.sprintId !== targetSprintId);
+      const validSprintIds = new Set((AppState.sprints || []).map(s => s.id));
+      let tasks = AppState.tasks.filter(t => {
+        if (t.status === 'done') return false;
+        const effectiveSprintId = (t.sprintId && validSprintIds.has(t.sprintId)) ? t.sprintId : null;
+        return effectiveSprintId !== targetSprintId;
+      });
 
       if (projectVal) tasks = tasks.filter(t => t.projectId === projectVal);
       if (query) {
@@ -868,9 +904,9 @@ const BacklogView = {
       }
       if (statusVal) tasks = tasks.filter(t => t.status === statusVal);
       if (assignVal === 'unassigned') {
-        tasks = tasks.filter(t => !t.sprintId);
+        tasks = tasks.filter(t => !t.sprintId || !validSprintIds.has(t.sprintId));
       } else if (assignVal === 'other') {
-        tasks = tasks.filter(t => t.sprintId && t.sprintId !== targetSprintId);
+        tasks = tasks.filter(t => t.sprintId && validSprintIds.has(t.sprintId) && t.sprintId !== targetSprintId);
       }
 
       taskList.innerHTML = this._renderTaskPickerList(tasks, targetSprintId);
@@ -3627,8 +3663,9 @@ const BacklogView = {
     const esc = Utils.escapeHTML;
 
     if (sprintTasks.length === 0) {
+      const validSprintIds = new Set((AppState.sprints || []).map(s => s.id));
       const unassignedCount = (AppState.tasks || []).filter(
-        t => !t.sprintId && t.status !== 'done' && t.status !== 'cancelled' && (!sprint.projectId || t.projectId === sprint.projectId)
+        t => (!t.sprintId || !validSprintIds.has(t.sprintId)) && t.status !== 'done' && t.status !== 'cancelled' && (!sprint.projectId || t.projectId === sprint.projectId)
       ).length;
 
       return `
